@@ -20,11 +20,21 @@ search that stops on a budget in the middle of a run of misses therefore
 resumes after them instead of reading them again, and a cursor naming rows
 that have since been pruned still works, since it is compared as a value and
 not looked up as a row.
+
+The second half of the file is the words. A reader types times into boxes and
+is told, in sentences, what a search found and why it stopped. Both are worked
+out here, in plain functions that take what they need as arguments, so that
+the request thread can call them without reading any collector state and the
+page needs no time arithmetic and no sentence of its own. Every time is in the
+collector's local time zone, which is the zone the stored flows were stamped
+in and the one the page says it is using.
 """
 
+import datetime
 import json
 import os
 import pathlib
+import re
 import sqlite3
 import time
 from collections import namedtuple
@@ -162,3 +172,116 @@ def run(path, query, after=None, limit=500, budget=5.0, clock=time.monotonic):
         return Result(_fetch(db, ids), position, exhausted, timed_out)
     finally:
         db.close()
+
+
+# --- times and words ---------------------------------------------------------
+
+TIME_SHAPE = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d")
+
+# English names written out, so that no sentence depends on the locale the
+# machine runs in. `%B` and `%A` follow it, and `%-d` and `%#d` are each one
+# platform's.
+MONTHS = ("January", "February", "March", "April", "May", "June", "July",
+          "August", "September", "October", "November", "December")
+WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday",
+            "Saturday", "Sunday")
+
+
+def _local_time(text):
+    """Seconds since the epoch for a `YYYY-MM-DDTHH:MM` read as local time.
+
+    The shape is checked first because `fromisoformat` takes far more than a
+    time box sends, and a date with no time or a zone suffix would otherwise
+    be read as something the reader did not write. A time that does not exist
+    on a clock change night is not an error: reading it as naive local time
+    gives it the nearest answer the clock has.
+    """
+    if not isinstance(text, str) or not TIME_SHAPE.fullmatch(text):
+        raise ValueError("a time is written YYYY-MM-DDTHH:MM")
+    try:
+        return datetime.datetime.fromisoformat(text).timestamp()
+    except (ValueError, OverflowError, OSError):
+        raise ValueError("a time is written YYYY-MM-DDTHH:MM") from None
+
+
+def timeframe(frm, to, last, now):
+    """The (lo, hi) arrival times a search covers, or ValueError with a
+    sentence fit to show.
+
+    A missing From is the beginning of time and a missing To is now. A span
+    is the other way of saying it, the last so many seconds, and is refused
+    beside either box rather than quietly beating it. A From in the future
+    with no To is not an error: it asks a question whose answer is none, and
+    gets a range that holds nothing. Only two times the reader typed can
+    disagree.
+    """
+    lo = hi = None
+    if frm is not None:
+        lo = _local_time(frm)
+    if to is not None:
+        hi = _local_time(to)
+    if last is not None:
+        if frm is not None or to is not None:
+            raise ValueError("a span and a From or To cannot both be given")
+        if isinstance(last, bool) or not isinstance(last, int) or last < 1:
+            raise ValueError("a span is a whole number of seconds, at least 1")
+        return (now - last, now)
+    lo = 0.0 if lo is None else lo
+    if hi is None:
+        return (lo, now)
+    if lo > hi:
+        raise ValueError("From is after To")
+    return (lo, hi)
+
+
+def box_text(when):
+    """`when` as a `datetime-local` input writes it, in local time."""
+    return datetime.datetime.fromtimestamp(when).strftime("%Y-%m-%dT%H:%M")
+
+
+def zone_text(now):
+    """The words beside the timeframe, with the offset in force at `now`."""
+    offset = datetime.datetime.fromtimestamp(now).astimezone().utcoffset()
+    minutes = int(offset.total_seconds() // 60)
+    sign = "-" if minutes < 0 else "+"
+    hours, minutes = divmod(abs(minutes), 60)
+    return "collector time, UTC%s%02d:%02d" % (sign, hours, minutes)
+
+
+def day_of(when):
+    """The local date of `when` as `YYYY-MM-DD`."""
+    return datetime.datetime.fromtimestamp(when).strftime("%Y-%m-%d")
+
+
+def day_text(day):
+    """A `YYYY-MM-DD` day spelled out, weekday first."""
+    d = datetime.date.fromisoformat(day)
+    return "%s %d %s %d" % (WEEKDAYS[d.weekday()], d.day, MONTHS[d.month - 1],
+                            d.year)
+
+
+def _flows(n):
+    return "1 flow" if n == 1 else "%s flows" % format(n, ",")
+
+
+def summary(shown, exhausted, timed_out, newest, edge, reached):
+    """What a search found, as (sentence, button).
+
+    The button is the name of the one thing to do next, or None when there is
+    nothing to do. `edge` is the TIME cell of the last row shown and
+    `reached` is the arrival time the walk got to, which is further than the
+    last row when a run of misses came after it.
+    """
+    if exhausted:
+        if shown == 0:
+            return ("No flows match.", None)
+        return ("%s. That is every match." % _flows(shown), None)
+    if timed_out:
+        when = datetime.datetime.fromtimestamp(reached)
+        return ("%s so far. Searched %s to those that arrived by %s on %d %s."
+                % (_flows(shown), "back" if newest else "on",
+                   when.strftime("%H:%M"), when.day, MONTHS[when.month - 1]),
+                "Keep searching")
+    if newest:
+        return ("%s shown, the oldest at %s." % (_flows(shown), edge), "Older")
+    return ("%s shown, the newest at %s." % (_flows(shown), edge), "Newer")

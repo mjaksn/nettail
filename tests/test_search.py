@@ -1,7 +1,9 @@
 """The stored flow search engine: the walk, its tests, its cursor and its plan.
 """
 
+import datetime
 import os
+import re
 import sqlite3
 import tempfile
 
@@ -213,5 +215,104 @@ try:
           len(search.run("fresh.sqlite3", q()).records) == 1)
 finally:
     os.chdir(here)
+
+# --- the times and the words -------------------------------------------------
+
+
+def local(text):
+    return datetime.datetime.fromisoformat(text).timestamp()
+
+
+NOW = local("2026-12-18T12:00")
+
+
+def refused(*args):
+    try:
+        search.timeframe(*args)
+    except ValueError as e:
+        return str(e)
+    return None
+
+
+check("a malformed time is refused",
+      refused("2026-12-18 12:00", None, None, NOW)
+      == "a time is written YYYY-MM-DDTHH:MM")
+check("a malformed To is refused",
+      refused(None, "yesterday", None, NOW)
+      == "a time is written YYYY-MM-DDTHH:MM")
+check("a year no clock holds is refused as a malformed time",
+      refused("0001-01-01T00:00", None, None, NOW)
+      == "a time is written YYYY-MM-DDTHH:MM")
+check("a span with a From is refused",
+      refused("2026-12-18T11:00", None, 60, NOW)
+      == "a span and a From or To cannot both be given")
+check("a span with a To is refused",
+      refused(None, "2026-12-18T11:00", 60, NOW)
+      == "a span and a From or To cannot both be given")
+for bad in (0, -5, 1.5, "60", True):
+    check("a span of %r is refused" % (bad,),
+          refused(None, None, bad, NOW)
+          == "a span is a whole number of seconds, at least 1")
+check("From after To is refused",
+      refused("2026-12-18T11:00", "2026-12-18T10:00", None, NOW)
+      == "From is after To")
+check("From equal to To is allowed",
+      refused("2026-12-18T11:00", "2026-12-18T11:00", None, NOW) is None)
+check("no bounds gives zero and now",
+      search.timeframe(None, None, None, NOW) == (0.0, NOW))
+check("a span of an hour ends now",
+      search.timeframe(None, None, 3600, NOW) == (NOW - 3600, NOW))
+check("a From and To are read as local time",
+      search.timeframe("2026-12-18T10:00", "2026-12-18T11:30", None, NOW)
+      == (local("2026-12-18T10:00"), local("2026-12-18T11:30")))
+future = search.timeframe("2027-06-01T00:00", None, None, NOW)
+check("a From in the future returns without raising", future[0] > NOW)
+check("and a search over it finds nothing",
+      search.run(target, q(lo=future[0], hi=future[1])).records == [])
+check("a time that may not exist on a clock change night parses",
+      refused("2026-03-29T02:30", None, None, NOW) is None)
+sample = "2026-12-17T09:45"
+check("box_text reads back what timeframe was given",
+      search.box_text(search.timeframe(sample, None, None, NOW)[0]) == sample)
+check("zone_text names the collector's time and an offset",
+      re.fullmatch(r"collector time, UTC[+-]\d\d:\d\d", search.zone_text(NOW))
+      is not None, search.zone_text(NOW))
+ahead = datetime.datetime.fromtimestamp(NOW).astimezone().utcoffset()
+check("zone_text agrees with the clock's own offset",
+      search.zone_text(NOW)[-6:]
+      == ("-" if ahead < datetime.timedelta(0) else "+")
+      + "%02d:%02d" % divmod(abs(ahead) // datetime.timedelta(minutes=1), 60))
+check("day_of is the local date", search.day_of(local("2026-12-17T23:59"))
+      == "2026-12-17")
+check("day_text spells a day out, weekday first",
+      search.day_text("2026-12-17") == "Thursday 17 December 2026")
+check("day_text holds the year and month of day_of",
+      all(w in search.day_text(search.day_of(local("2026-03-05T08:00")))
+          for w in ("2026", "March")))
+check("day_text does not pad the day",
+      search.day_text("2026-01-02") == "Friday 2 January 2026")
+
+REACHED = local("2026-12-17T09:05")
+S = search.summary
+check("none shown and exhausted", S(0, True, False, True, None, REACHED)
+      == ("No flows match.", None))
+check("one shown and exhausted", S(1, True, False, True, "x", REACHED)
+      == ("1 flow. That is every match.", None))
+check("n shown and exhausted", S(1234, True, False, False, "x", REACHED)
+      == ("1,234 flows. That is every match.", None))
+check("timed out, newest first", S(3, False, True, True, "x", REACHED)
+      == ("3 flows so far. Searched back to those that arrived by 09:05 "
+          "on 17 December.", "Keep searching"))
+check("timed out, oldest first", S(2000, False, True, False, "x", REACHED)
+      == ("2,000 flows so far. Searched on to those that arrived by 09:05 "
+          "on 17 December.", "Keep searching"))
+check("timed out with one says 1 flow", S(1, False, True, True, "x", REACHED)[0]
+      .startswith("1 flow so far."))
+check("page full, newest first", S(500, False, False, True, "12:01:02", REACHED)
+      == ("500 flows shown, the oldest at 12:01:02.", "Older"))
+check("page full, oldest first", S(500, False, False, False, "12:01:02", REACHED)
+      == ("500 flows shown, the newest at 12:01:02.", "Newer"))
+check("page full with one says 1 flow", S(1, False, False, True, "t", REACHED)[0]
+      == "1 flow shown, the oldest at t.")
 
 finish("search")
