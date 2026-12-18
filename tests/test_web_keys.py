@@ -13,6 +13,7 @@ import argparse
 import io
 import json
 import os
+import queue
 import socket
 import struct
 import sys
@@ -21,9 +22,11 @@ import time
 from datetime import datetime
 
 from harness import FakeTTY, check, finish, plain
+from lanname import Resolver
 
 import nettail as main
-from nettail.display import COLUMNS, ENDPOINT_WIDTH, FLAGS_WIDTH
+from nettail import country, search, web
+from nettail.display import COLUMNS, ENDPOINT_WIDTH, FLAGS_WIDTH, web_columns
 from nettail.keys import (
     KEY_CHARS,
     KEYS,
@@ -32,6 +35,7 @@ from nettail.keys import (
     web_buttons,
     web_keys,
 )
+from nettail.search import Position, Query, Result
 from nettail.store import FlowStore
 from nettail.web import in_container, url_endpoint, web_url_arg
 
@@ -77,7 +81,7 @@ def run(web_presses, packets, argv=(), rounds=400, settle=0.0, gap=None,
         keyboard=None, presses=(), window=None, port_notices=(),
         origin_notices=(), late_origins=(), asks=(),
         filters=(), restore_after=None, history_before=None,
-        history_term=""):
+        history_term="", searches=(), watching=True, resolver_class=None):
     """Drive main() with keys arriving as if from a browser.
 
     `web_presses` is a list of (after_n_polls, key, value). The queue is filled
@@ -138,10 +142,23 @@ def run(web_presses, packets, argv=(), rounds=400, settle=0.0, gap=None,
     its place. The greeting is recorded at both ends so a check can compare
     them. Each end waits a repaint interval first, so that there is a status
     from before the gap and a status after it rather than neither.
+
+    `searches` are drawn searches waiting for the receive loop, as
+    (after_n_polls, job), put on the queue the fake interface was handed as
+    `searches` the way a request thread puts a `web.SearchJob` there. A job's
+    answer is left on its own `reply` queue for a check to read.
+
+    `watching` False leaves the run with nobody on the stream at all, which is
+    the ordinary state while a search is drawn: the search page holds no
+    stream, and a live tab in the background has given its own up.
+
+    `resolver_class` stands in for lanname's `Resolver`, so that a check can
+    count what the resolver was asked.
     """
     waited = []
     queued = list(web_presses)
     asked = list(asks)
+    searching = list(searches)
     filtering = list(filters)
     noticed = list(port_notices)
     refusals = list(origin_notices)
@@ -176,6 +193,14 @@ def run(web_presses, packets, argv=(), rounds=400, settle=0.0, gap=None,
                 if question[0] <= FakeSocket.calls:
                     asked.remove(question)
                     seen["site"].asks.put_nowait(question[1:])
+            for entry in list(searching):
+                if entry[0] <= FakeSocket.calls:
+                    searching.remove(entry)
+                    # A run handed no queue has nowhere for a search to go,
+                    # and a check then finds no reply rather than a crash.
+                    if seen["site"].searches is not None:
+                        seen["site"].searches.put_nowait(entry[1])
+                    seen["watched_while_searching"] = seen["site"].bus.active
             for wanted in list(filtering):
                 if wanted[0] <= FakeSocket.calls:
                     filtering.remove(wanted)
@@ -277,6 +302,11 @@ def run(web_presses, packets, argv=(), rounds=400, settle=0.0, gap=None,
             # thread's, so a check puts the ask here the way a request would.
             self.lookups = kw.get("lookups")
             self.store_enabled = self.lookups is not None
+            # The fourth, where a search's records wait to be drawn, with the
+            # store it reads and the columns its answers carry.
+            self.searches = kw.get("searches")
+            self.store_path = kw.get("store_path")
+            self.columns = kw.get("columns")
             seen["site"] = self
 
         def take_origin_notices(self):
@@ -302,7 +332,8 @@ def run(web_presses, packets, argv=(), rounds=400, settle=0.0, gap=None,
             seen["greeting_when_serving"] = self.bus.hello()
             # A watcher, so that the tees publish. Everything they hand it is
             # drained at the end of the run and read back as `prose`.
-            seen["client"] = self.bus.subscribe()
+            if watching:
+                seen["client"] = self.bus.subscribe()
             return self.url
 
         def start(self):
@@ -332,11 +363,14 @@ def run(web_presses, packets, argv=(), rounds=400, settle=0.0, gap=None,
     FakeSocket.calls = 0
     real_socket, real_web = socket.socket, main.cli.WebInterface
     real_keyboard = main.cli.Keyboard
+    real_resolver = main.cli.Resolver
     real_argv, real_out, real_err = sys.argv, sys.stdout, sys.stderr
     socket.socket = FakeSocket
     main.cli.WebInterface = FakeInterface
     if keyboard is not None:
         main.cli.Keyboard = FakeKeyboard
+    if resolver_class is not None:
+        main.cli.Resolver = resolver_class
     out, err = io.StringIO(), FakeTTY()
     sys.argv = ["nettail", "--web", "--resolve", "off"] + list(argv)
     sys.stdout, sys.stderr = out, err
@@ -354,6 +388,7 @@ def run(web_presses, packets, argv=(), rounds=400, settle=0.0, gap=None,
         socket.socket = real_socket
         main.cli.WebInterface = real_web
         main.cli.Keyboard = real_keyboard
+        main.cli.Resolver = real_resolver
         sys.argv, sys.stdout, sys.stderr = real_argv, real_out, real_err
     seen["out"] = out.getvalue()
     seen["err"] = err.getvalue()
@@ -1140,5 +1175,328 @@ check("without saying anything about a token it will not need to keep",
       "made up for this run" not in plain(storeless["err"]))
 check("and greets a browser as a run that resumed nothing",
       storeless["greeting_when_serving"].get("resumed") is False)
+
+# -- a search is drawn on the receive thread ------------------------------
+#
+# A request thread walks the store and hands the matched records over as a
+# `web.SearchJob`; the receive loop draws them into the cells a live row has,
+# writes the sentence under the table and puts the answer on the job's reply.
+# What a row looks like is decided there and nowhere else, which the n key
+# below is what shows.
+#
+# The packets here are v5_packet's with documentation addresses, because a
+# hosts file has to name one of them.
+
+
+def doc_packet(seq, count=2):
+    pkt = V5_HDR.pack(5, count, 100000, int(time.time()), 0, seq, 0, 0, 0)
+    for i in range(count):
+        pkt += V5_REC.pack(
+            bytes([192, 0, 2, 10 + i]), bytes([198, 51, 100, 9]),
+            bytes([192, 0, 2, 1]),
+            1, 2, 12, 1500, 90000, 100000, 51000 + i, 443, 0,
+            0x18, 6, 0, 0, 0, 24, 24, 0)
+    return pkt
+
+
+def reply_of(job):
+    """The answer the receive loop left on a job, or None for none."""
+    try:
+        return job.reply.get_nowait()
+    except queue.Empty:
+        return None
+
+
+def flow_rows(answer):
+    return [row for row in (answer or {}).get("rows", []) if "cells" in row]
+
+
+def cells_of(answer):
+    return [row["cells"] for row in flow_rows(answer)]
+
+
+def found(records, position=None, exhausted=True, timed_out=False):
+    return Result(records, position, exhausted, timed_out)
+
+
+check("a run with the store off is given nothing to search",
+      run([], [v5_packet(0)], argv=["--flow-store", "off"])["site"].searches
+      is None)
+default_run = run([], [v5_packet(0)])
+check("a run naming no store still hands the server the store it writes",
+      default_run["site"].searches is not None
+      and default_run["site"].store_path == main.store.default_path(),
+      ascii(default_run["site"].store_path))
+check("with the columns a search answer carries",
+      default_run["site"].columns == web_columns(),
+      ascii(default_run["site"].columns))
+
+search_dir = tempfile.mkdtemp(prefix="nettail-search-")
+search_store = os.path.join(search_dir, "flows.sqlite3")
+hosts_file = os.path.join(search_dir, "hosts")
+with open(hosts_file, "w", encoding="utf-8") as handle:
+    handle.write("192.0.2.10 printer.example\n")
+named_argv = ["--flow-store", search_store, "--hosts", hosts_file]
+
+live = run([], [doc_packet(0), doc_packet(2)], argv=named_argv)
+live_cells = [f["cells"] for f in live["flows"]]
+check("the run to be searched published four flows", len(live_cells) == 4,
+      str(len(live_cells)))
+check("and handed the server the store it wrote them to",
+      live["site"].store_path == search_store, ascii(live["site"].store_path))
+
+oldest = web.SearchAsk(Query(None, None, None, 0.0, 9e12, False), None, 0,
+                       None, None, None)
+newest = oldest._replace(query=oldest.query._replace(newest=True))
+oldest_found = search.run(search_store, oldest.query)
+newest_found = search.run(search_store, newest.query)
+check("the store holds those four, every one",
+      len(oldest_found.records) == 4 and oldest_found.exhausted
+      and len(newest_found.records) == 4, ascii(oldest_found[1:]))
+
+# Between the two packets a search is drawn, and the n key is pressed before
+# a third. Each job is put on at one poll and drawn on the next turn.
+oldest_job = web.SearchJob(oldest, oldest_found)
+newest_job = web.SearchJob(newest, newest_found)
+named_job = web.SearchJob(newest, newest_found)
+drawn = run([(3, "n", None)], [doc_packet(4), doc_packet(6)],
+            argv=named_argv,
+            searches=[(1, oldest_job), (2, newest_job), (4, named_job)])
+answer = reply_of(oldest_job)
+newest_cells = cells_of(reply_of(newest_job))
+named_cells = cells_of(reply_of(named_job))
+check("a search is answered", answer is not None, ascii(answer))
+check("with the same cells the live rows had, oldest first",
+      cells_of(answer) == live_cells,
+      ascii((cells_of(answer), live_cells)))
+check("and newest first, the other way round",
+      list(reversed(newest_cells)) == live_cells, ascii(newest_cells))
+check("with the lines under each row beside its cells",
+      flow_rows(answer)
+      and all(row.get("extra") == [] for row in flow_rows(answer)),
+      ascii(flow_rows(answer)))
+check("the n key was pressed between the two searches",
+      "showing names" in plain(drawn["err"]), ascii(plain(drawn["err"])[-300:]))
+check("and moved what the search after it drew",
+      named_cells and named_cells != newest_cells
+      and plain(named_cells[-1][3]).startswith("printer:51000"),
+      ascii(named_cells[-1:]))
+check("a search consumes no serial: the live flows after it count on",
+      [f["n"] for f in drawn["flows"]] == [1, 2, 3, 4],
+      ascii([f["n"] for f in drawn["flows"]]))
+
+day = search.day_of(oldest_found.records[0]["_timestamp"])
+check("the first row is the day line", answer and answer["rows"][0]
+      == {"day": search.day_text(day)}, ascii(answer and answer["rows"][:1]))
+check("an exhausted search writes no cursor", answer and answer["cursor"] is None,
+      ascii(answer and answer["cursor"]))
+check("and says it found every match",
+      answer and answer["summary"] == "4 flows. That is every match."
+      and answer["button"] is None, ascii(answer and answer["summary"]))
+check("and marks no countries on a run that asked for none",
+      answer and answer["countries"] is False and answer["credit"] is None,
+      ascii(answer and (answer["countries"], answer["credit"])))
+check("and is nothing but the six fields",
+      answer and sorted(answer) == ["button", "countries", "credit", "cursor",
+                                    "rows", "summary"], ascii(answer))
+
+# Not exhausted: a cursor to carry on from, counting on from the rows already
+# shown, with the day of the last row and the bounds the first page resolved.
+# Each built by hand, since four rows never fill a page.
+carried = oldest._replace(query=newest.query, shown=7)
+full_job = web.SearchJob(carried, found(newest_found.records,
+                                        newest_found.position, False))
+late_job = web.SearchJob(carried, found(newest_found.records,
+                                        newest_found.position, False, True))
+empty_job = web.SearchJob(oldest, found([]))
+run([], [], argv=named_argv,
+    searches=[(1, full_job), (2, late_job), (3, empty_job)])
+full = reply_of(full_job)
+last_time = plain(cells_of(full)[-1][0]).strip() if cells_of(full) else None
+check("a full page writes a cursor counting on from the rows shown before",
+      full and full["cursor"] == {
+          "at": list(newest_found.position), "shown": 11, "day": day,
+          "lo": 0.0, "hi": 9e12}, ascii(full and full["cursor"]))
+check("and says how far it got by the last row's time",
+      full and full["summary"] == "11 flows shown, the oldest at %s." % last_time
+      and full["button"] == "Older", ascii(full and full["summary"]))
+late = reply_of(late_job)
+check("a search the clock stopped says how far it searched",
+      late and late["summary"].startswith("11 flows so far. Searched back to")
+      and late["button"] == "Keep searching" and late["cursor"] is not None,
+      ascii(late))
+empty = reply_of(empty_job)
+check("a search that passed nothing says none match, with no cursor",
+      empty == {"rows": [], "summary": "No flows match.", "button": None,
+                "cursor": None, "countries": False, "credit": None},
+      ascii(empty))
+
+# With nobody on the stream at all and no datagram arriving, which is the
+# ordinary state: the search page holds no stream and a live tab in the
+# background has given its own up. The loop comes round on its timeout.
+old_v5_job = web.SearchJob(newest, found([dict(OLD_V5)], Position(T, 1)))
+same_day_job = web.SearchJob(newest._replace(day=search.day_of(T - 45)),
+                             found([dict(OLD_V5)], Position(T, 1)))
+abandoned_job = web.SearchJob(newest, found([dict(OLD_V5)], Position(T, 1)))
+abandoned_job.abandoned.set()
+# A record from an older release, with no `_timestamp` and no `src_host`, and
+# one whose destination address and ports are null.
+now = time.time()
+BARE = {"_exporter": "192.0.2.254", "_version": 5, "_export_time": int(now),
+        "_uptime": 46000, "_received": now, "first_switched": 1000,
+        "last_switched": 2000, "src_addr": "192.0.2.7",
+        "dst_addr": "198.51.100.9", "src_port": 51000, "dst_port": 443,
+        "proto": 6, "octets": 1500, "packets": 12}
+NULLS = dict(OLD_V5, dst_addr=None, src_port=None, dst_port=None)
+# A list where the protocol number goes is what makes `row_cells` raise:
+# the protocol is looked up in a dict and a list cannot be a key.
+BROKEN = dict(OLD_V5, proto=[6])
+bare_job = web.SearchJob(newest, found([BARE, NULLS], Position(now, 2)))
+broken_job = web.SearchJob(newest, found([dict(OLD_V5), BROKEN],
+                                         Position(T, 2)))
+after_job = web.SearchJob(newest, found([dict(OLD_V5)], Position(T, 1)))
+# A flow whose own time is a day before its datagram left and arrived. Its row
+# goes under the day its TIME cell prints, never the day it arrived.
+LONG = dict(OLD_V5, _timestamp=T - 86400)
+long_job = web.SearchJob(newest, found([LONG], Position(T, 1)))
+unwatched = run([], [], watching=False,
+                searches=[(1, old_v5_job), (2, same_day_job),
+                          (3, abandoned_job), (4, bare_job), (5, broken_job),
+                          (6, after_job), (7, long_job)])
+check("nobody was on the stream while the searches waited",
+      unwatched.get("watched_while_searching") is False,
+      ascii(unwatched.get("watched_while_searching")))
+old_v5 = reply_of(old_v5_job)
+check("a search is answered with nobody watching and nothing arriving",
+      old_v5 is not None and old_v5.get("rows"), ascii(old_v5))
+old_rows = flow_rows(old_v5)
+first = plain(old_rows[0]["cells"][0]) if old_rows else ""
+check("a searched row shows the time stored with it",
+      first.startswith(datetime.fromtimestamp(T - 45).strftime("%H:%M:%S")),
+      ascii(first))
+check("and not the time its datagram was exported",
+      not first.startswith(datetime.fromtimestamp(T).strftime("%H:%M:%S")),
+      ascii(first))
+check("under a day line for the day that time is in",
+      old_v5 and old_v5["rows"][0]
+      == {"day": search.day_text(search.day_of(T - 45))},
+      ascii(old_v5 and old_v5["rows"][:1]))
+same_day = reply_of(same_day_job)
+long_answer = reply_of(long_job)
+check("a row goes under the day its time is in, not the day it arrived",
+      long_answer and long_answer["rows"][0]
+      == {"day": search.day_text(search.day_of(T - 86400))},
+      ascii(long_answer and long_answer["rows"][:1]))
+check("and a continue from that same day writes no day line again",
+      same_day and same_day["rows"] and "cells" in same_day["rows"][0]
+      and not any("day" in row for row in same_day["rows"]),
+      ascii(same_day and same_day["rows"]))
+check("a search given up on is skipped, with no answer",
+      reply_of(abandoned_job) is None)
+bare = reply_of(bare_job)
+bare_rows = flow_rows(bare)
+check("a record from an older release is drawn",
+      bare and "error" not in bare and len(bare_rows) == 2, ascii(bare))
+check("with the time worked out again from its header",
+      bare_rows and plain(bare_rows[0]["cells"][0]).startswith(
+          datetime.fromtimestamp(int(now) - 45).strftime("%H:%M:%S")),
+      ascii(bare_rows[:1]))
+check("and the address alone where it kept no name",
+      bare_rows and plain(bare_rows[0]["cells"][3]).strip()
+      == "192.0.2.7:51000", ascii(bare_rows[:1]))
+check("and a dash for an end it has no address for",
+      len(bare_rows) == 2 and plain(bare_rows[1]["cells"][5]).strip() == "-",
+      ascii(bare_rows[1:]))
+check("a record that will not draw is answered with the failure",
+      reply_of(broken_job) == {"error": web.SEARCH_UNREADABLE})
+check("and said on the terminal", "could not be drawn" in plain(unwatched["err"]),
+      ascii(plain(unwatched["err"])[-300:]))
+check("and the loop carries on, answering the search after it",
+      flow_rows(reply_of(after_job)) != [])
+
+# Pause holds the live rows and not a search: the search page has no live
+# rows to hold, and a reader who paused a tab is still owed an answer. The
+# key lands before the second datagram, so its flows are the ones held.
+paused_job = web.SearchJob(newest, found([dict(OLD_V5)], Position(T, 1)))
+paused = run([(1, " ", None)], [doc_packet(0), doc_packet(2)],
+             searches=[(3, paused_job)])
+check("the run was paused, holding the second datagram's flows",
+      "paused, flows are being held" in plain(paused["err"])
+      and len(paused["flows"]) == 2, ascii(len(paused["flows"])))
+check("and a search while paused is still answered",
+      flow_rows(reply_of(paused_job)) != [])
+
+# A name comes from the record and never from the resolver, which this run
+# answers with a different name for every address and counts the asking of.
+asked_about = []
+
+
+class Asking(Resolver):
+    def lookup(self, addr):
+        asked_about.append(addr)
+        return "now.example"
+
+
+kept = dict(OLD_V5, src_addr="203.0.113.50", dst_addr="198.51.100.77",
+            src_host="kept.example")
+kept_job = web.SearchJob(newest, found([kept], Position(T, 1)))
+run([], [doc_packet(0)], searches=[(1, kept_job)], resolver_class=Asking)
+kept_rows = flow_rows(reply_of(kept_job))
+check("a searched row draws the name its record kept",
+      kept_rows and "kept.example" in plain(kept_rows[0]["cells"][3])
+      and not any("now.example" in plain(cell) for cell in kept_rows[0]["cells"]),
+      ascii(kept_rows))
+check("the resolver stand-in was asked about the live flows",
+      "192.0.2.10" in asked_about, ascii(asked_about[:6]))
+check("and not once about anything the search drew",
+      "203.0.113.50" not in asked_about and "198.51.100.77" not in asked_about,
+      ascii(asked_about))
+
+
+# A DB-IP database is owed a credit wherever its data is shown, and a search
+# shows it. The credit is decided from the database's type alone, so a file
+# with a tree that answers nothing is enough; test_country has the builder
+# that writes a real one.
+def dbip_database():
+    def encode(value):
+        if isinstance(value, str):
+            raw = value.encode("ascii")
+            return bytes([(2 << 5) | len(raw)]) + raw
+        if isinstance(value, int):
+            raw = value.to_bytes(4, "big").lstrip(b"\x00")
+            return bytes([(6 << 5) | len(raw)]) + raw
+        out = bytes([(7 << 5) | len(value)])
+        for key, item in value.items():
+            out += encode(key) + encode(item)
+        return out
+
+    meta = {"node_count": 1, "record_size": 24, "ip_version": 4,
+            "database_type": "DBIP-Country-Lite",
+            "binary_format_major_version": 2,
+            "binary_format_minor_version": 0, "build_epoch": int(time.time())}
+    # One node whose two records both say there is nothing here.
+    return ((1).to_bytes(3, "big") * 2 + bytes(16) + b"\xab\xcd\xefMaxMind.com"
+            + encode(meta))
+
+
+dbip_path = os.path.join(search_dir, "dbip-country-lite.mmdb")
+with open(dbip_path, "wb") as handle:
+    handle.write(dbip_database())
+credit_job = web.SearchJob(newest, found([dict(OLD_V5)], Position(T, 1)))
+credited = run([], [], argv=["--country", "--country-db", dbip_path],
+               searches=[(1, credit_job)])
+owed = reply_of(credit_job)
+check("a search on a run with a DB-IP database carries its credit",
+      owed and owed["credit"] == {"text": country.DBIP_CREDIT,
+                                  "url": country.DBIP_HOME},
+      ascii(owed and owed["credit"]) + ascii(plain(credited["err"])[-300:]))
+check("and says countries are being marked",
+      owed and owed["countries"] is True, ascii(owed and owed["countries"]))
+after_credit = web.SearchJob(newest, found([dict(OLD_V5)], Position(T, 1)))
+run([], [], searches=[(1, after_credit)])
+after_credit = reply_of(after_credit)
+check("and a run after it owes nobody anything",
+      (after_credit or {}).get("credit", "missing") is None,
+      ascii(after_credit))
 
 finish("web keys")

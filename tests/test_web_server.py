@@ -1241,6 +1241,9 @@ try:
     # each the way the brief for the real one says an answer is shaped.
     drained = queue.Queue(maxsize=2)
     taken = []
+    # Set to have the next job answered as a draw that failed, which is the
+    # one reply the receive loop gives that is not an answer.
+    failing = []
 
     def stand_in():
         while True:
@@ -1248,6 +1251,10 @@ try:
             if job is None:
                 return
             taken.append(job)
+            if failing:
+                failing.pop()
+                job.reply.put({"error": web.SEARCH_UNREADABLE})
+                continue
             job.reply.put({"rows": [len(job.result.records)], "summary": "s",
                            "button": None, "cursor": None, "countries": False,
                            "credit": None})
@@ -1538,6 +1545,24 @@ try:
             code, answer = post_json("search", {})
             check("after which the next search is answered",
                   code == 200 and answer["rows"] == [5], repr(answer))
+
+        # A receive loop that could not draw what it was handed says so, and
+        # the reader is told the history could not be read rather than shown
+        # an answer that is only a sentence with no rows.
+        failing.append(True)
+        code, answer = post_json("search", {})
+        check("a search the receive loop could not draw is a failure",
+              code == 500 and answer is not None
+              and answer.get("error") == "The flow history could not be read."
+              and "rows" not in answer and "from" not in answer,
+              "%r %r" % (code, answer))
+        check("with the columns and the zone, as every answer has",
+              answer is not None and answer.get("columns") == columns
+              and "zone" in answer, repr(answer))
+        check("and the slot is given back", not searching.search_slot.locked())
+        code, answer = post_json("search", {})
+        check("so the search after it is answered",
+              code == 200 and answer["rows"] == [5], repr(answer))
 
         # A receive loop that never comes round: a collector on its way down.
         # The job is marked as given up on, so that a loop arriving late

@@ -1774,6 +1774,12 @@ class _Handler(BaseHTTPRequestHandler):
             job.abandoned.set()
             self._search_answer(503, {"error": SEARCH_LATE}, now)
             return
+        if "error" in reply:
+            # The receive loop could not draw what it was handed. That is a
+            # stored record it could not make a row of, so it is the store
+            # that could not be read, and said in the words that say so.
+            self._search_answer(500, {"error": reply["error"]}, now)
+            return
         answer = dict(reply)
         answer["from"] = ask.from_text
         answer["to"] = ask.to_text

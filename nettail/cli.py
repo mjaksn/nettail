@@ -28,7 +28,17 @@ from netflume import (
     flow_timestamp,
 )
 
-from . import __version__, config, country, detail, jsonout, services, session, store
+from . import (
+    __version__,
+    config,
+    country,
+    detail,
+    jsonout,
+    search,
+    services,
+    session,
+    store,
+)
 from .colour import (
     C,
     PlainStream,
@@ -39,6 +49,7 @@ from .colour import (
 )
 from .display import (
     HEADER_LINE,
+    StoredNames,
     address_colour,
     extra_lines,
     filter_terms,
@@ -86,6 +97,8 @@ from .web import (
     KEY_QUEUE_MAX,
     LOOKUP_QUEUE_MAX,
     RESTORE_MAX,
+    SEARCH_QUEUE_MAX,
+    SEARCH_UNREADABLE,
     WEB_ENDPOINT_WIDTH,
     WEB_TOKEN_ENV,
     WebInterface,
@@ -167,6 +180,37 @@ def flow_record(rec, hdr, resolver):
     if dst_country:
         out["dst_country"] = dst_country
     return out
+
+
+def stored_header(record):
+    """The header a stored record was drawn under, rebuilt from the record.
+
+    `flow_record` copied what the header knew into the record's underscored
+    keys, so this is that copy read back. Every row drawn out of the store
+    goes through it, replayed, scrolled back to or searched for, so that the
+    three cannot come to rebuild one header three ways.
+    """
+    return {
+        "exporter": record["_exporter"],
+        "version": record["_version"],
+        "unix_secs": record.get("_export_time"),
+        "sys_uptime": record.get("_uptime"),
+        "received": record.get("_received"),
+        "sampling_rate": record.get("_sampling_rate"),
+        "sequence": record.get("_sequence"),
+        "domain": record.get("_domain"),
+    }
+
+
+def country_credit():
+    """The credit the loaded database is owed, as a browser is sent it.
+
+    The words and the address apart, or None where nothing is owed. One
+    function because two answers carry it, the status frame and a search,
+    and the licence asks for the same credit wherever the data is shown.
+    """
+    owed = country.credit()
+    return {"text": owed[0], "url": owed[1]} if owed else None
 
 
 # Whether the browser is to be shown colour. Settled once by main() and read
@@ -2075,6 +2119,12 @@ def main():
     # with exactly that refusal, after the greeting had gone out, on every
     # return from the background.
     lookup_queue = queue.Queue(maxsize=LOOKUP_QUEUE_MAX)
+    # And where a search's records wait to be drawn. The request thread has
+    # walked the store already, on a read-only connection of its own; what a
+    # row looks like is still decided here, from the display settings and the
+    # size scale this thread owns, so the records come here to be made into
+    # rows and the answer goes back on the job.
+    search_queue = queue.Queue(maxsize=SEARCH_QUEUE_MAX)
     # The flows a browser may still ask about, keyed by the serial `web_flow`
     # stamped on each and bounded per watcher; `detail.Ring` says why per
     # watcher is the bound that matters.
@@ -2394,6 +2444,97 @@ def main():
             # that says there is nothing older.
             bus.history(client, [], asked=ask, before=ingest_id,
                         more=True, failed=True)
+
+    def search_answer(job):
+        """A search's records drawn as rows, with the words that go with them.
+
+        Drawn the way a scroll back draws a stored row, from the record and
+        the header it carries, under whatever the keys say now, with two
+        differences. A searched row is not a live row: it was counted when it
+        arrived, it cannot be clicked, and so it takes no serial and goes in
+        no ring. And its names come from the record through `StoredNames`,
+        never from the resolver, because what a name resolves to today is not
+        what it was then, and asking would start a lookup for every address
+        in a page of history.
+
+        A day line goes above the first row and above any row whose day
+        differs from the one before, the first compared with the day the last
+        page ended on, which the cursor carried. The day is the one the TIME
+        cell prints, so the time a row is drawn at is worked out once here
+        and handed to `row_cells`, rather than left to it: that is what keeps
+        a record with no `_timestamp` under the date its cell shows.
+        """
+        ask, result = job.ask, job.result
+        rows = []
+        day = ask.day
+        edge = None
+        for record in result.records:
+            hdr = stored_header(record)
+            when = record.get("_timestamp")
+            if when is None:
+                when = flow_timestamp(record, hdr)
+            cells = row_cells(record, hdr, args, StoredNames(record), scale,
+                              endpoint_width=WEB_ENDPOINT_WIDTH, when=when)
+            drawn_on = search.day_of(when)
+            if drawn_on != day:
+                rows.append({"day": search.day_text(drawn_on)})
+                day = drawn_on
+            rows.append({
+                "cells": [for_web(unpad(painted)) for _plain, painted in cells],
+                "extra": [for_web(line) for line in extra_lines(record, args)],
+            })
+            edge = cells[0][0].strip()
+        shown = ask.shown + len(result.records)
+        # A position of None is a walk that passed no row at all, which only
+        # an exhausted one can be, and an exhausted one uses neither.
+        reached = (result.position.received if result.position is not None
+                   else None)
+        sentence, button = search.summary(shown, result.exhausted,
+                                          result.timed_out, ask.query.newest,
+                                          edge, reached)
+        cursor = None
+        # Only where there is more to find. The handler refuses a cursor whose
+        # bounds are the wrong way round, and that is safe because a range
+        # holding nothing is exhausted on its first page and never gets one.
+        if not result.exhausted:
+            cursor = {"at": list(result.position), "shown": shown, "day": day,
+                      "lo": ask.query.lo, "hi": ask.query.hi}
+        return {"rows": rows, "summary": sentence, "button": button,
+                "cursor": cursor, "countries": country.showing(),
+                "credit": country_credit()}
+
+    def answer_search(job):
+        """Draw one search and put the answer where its request thread waits.
+
+        Exactly one reply goes on the job, and nothing here may block or let
+        an exception out: this is the receive loop, and a stored record is
+        whatever an exporter sent and a store kept, so a row that cannot be
+        drawn is answered as a history that could not be read rather than
+        taking the collector down with it. A job whose request thread has
+        stopped waiting is skipped before anything is drawn for nobody.
+        """
+        if job.abandoned.is_set():
+            return
+        failure = None
+        try:
+            answer = search_answer(job)
+        except Exception as exc:  # answered, said, and never fatal
+            failure = exc
+            answer = {"error": SEARCH_UNREADABLE}
+        try:
+            job.reply.put_nowait(answer)
+        except queue.Full:
+            # Room for one, and this is the only thing that puts there, so
+            # this is a job somebody put twice. The first answer stands.
+            pass
+        if failure is not None:
+            # Said after the reply rather than before it, so that the reader
+            # waiting on the request thread has an answer whatever writing
+            # to this terminal does. As a repr, which escapes anything a
+            # record held that a terminal would take for a control sequence.
+            print(f"{C.YELLOW}a search's rows could not be drawn: "
+                  f"{failure!r}{C.RESET}", file=sys.stderr)
+
     if args.web:
         web_keyset = set()
         if not args.web_readonly:
@@ -2412,7 +2553,16 @@ def main():
                            # missed-flow note and let the wheel clear Follow
                            # for nothing.
                            lookups=(lookup_queue if store.enabled(args)
-                                    else None))
+                                    else None),
+                           # A search too, for the same reason: with no store
+                           # there is nothing to search, and the queue and the
+                           # path together are what offer one.
+                           searches=(search_queue if store.enabled(args)
+                                     else None),
+                           store_path=(args.flow_store if store.enabled(args)
+                                       else None),
+                           columns=(web_columns() if store.enabled(args)
+                                    else ()))
         try:
             # Bound but not yet answering. The greeting a browser is met with
             # has to be in place before the first one can arrive, and it cannot
@@ -2619,7 +2769,6 @@ def main():
         alongside, so anything the page wants to do arithmetic on it can.
         """
         talker = snap["top_talker"]
-        owed = country.credit()
         return {
             # How many flows have passed the display filter since the run
             # started, which is precisely how many a browser would have been
@@ -2653,8 +2802,7 @@ def main():
             # where to point it and the page writes down neither. Sent on a
             # database being loaded rather than on the marking being on: a
             # flag the g key turned off is still up in the rows above it.
-            "credit": ({"text": owed[0], "url": owed[1]}
-                       if owed else None),
+            "credit": country_credit(),
             "snap": snap,
             "shown": {
                 "elapsed": human_clock(snap["elapsed"]),
@@ -2737,17 +2885,7 @@ def main():
         renderer rather than the reason the store freezes any display detail into
         its own schema.
         """
-        hdr = {
-            "exporter": record["_exporter"],
-            "version": record["_version"],
-            "unix_secs": record.get("_export_time"),
-            "sys_uptime": record.get("_uptime"),
-            "received": record.get("_received"),
-            "sampling_rate": record.get("_sampling_rate"),
-            "sequence": record.get("_sequence"),
-            "domain": record.get("_domain"),
-        }
-        return web_flow(record, hdr, record=record, n=number,
+        return web_flow(record, stored_header(record), record=record, n=number,
                         when=record.get("_timestamp"))
 
 
@@ -2851,6 +2989,20 @@ def main():
                 if client.closed:
                     continue
                 lookup(kind, client, ingest_id, term, ask)
+            # And the searches, whose rows are drawn here and nowhere else.
+            # Asked of nothing but the queue: not whether anybody is on the
+            # stream, since the search page holds none and a live tab in the
+            # background has given its own up, and not whether the display
+            # is paused, which holds live rows and has none here to hold.
+            # Either guard would leave every search to wait out its request
+            # thread's patience. Here at the top of the loop, so that a turn
+            # the socket timed out on reaches it as surely as a datagram does.
+            while True:
+                try:
+                    job = search_queue.get_nowait()
+                except queue.Empty:
+                    break
+                answer_search(job)
             # A request refused because its Host named another port, reported
             # on this thread for the reason browser keys are answered on it:
             # a line written from a request thread lands inside the scroll
