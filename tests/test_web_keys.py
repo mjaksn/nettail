@@ -198,8 +198,15 @@ def run(web_presses, packets, argv=(), rounds=400, settle=0.0, gap=None,
                     searching.remove(entry)
                     # A run handed no queue has nowhere for a search to go,
                     # and a check then finds no reply rather than a crash.
-                    if seen["site"].searches is not None:
-                        seen["site"].searches.put_nowait(entry[1])
+                    # A full one is a loop that is not draining it, and is
+                    # met the way the search route meets it, by putting
+                    # nothing there, so that the check for an answer is the
+                    # one that fails and says which.
+                    try:
+                        if seen["site"].searches is not None:
+                            seen["site"].searches.put_nowait(entry[1])
+                    except queue.Full:
+                        pass
                     seen["watched_while_searching"] = seen["site"].bus.active
             for wanted in list(filtering):
                 if wanted[0] <= FakeSocket.calls:
