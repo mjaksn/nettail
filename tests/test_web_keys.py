@@ -466,6 +466,16 @@ for sent, (name, width, align, _gap) in zip(greeting["columns"], COLUMNS, strict
     check("the %s column arrives as display.py has it" % (name or "arrow"),
           sent == want, "%r != %r" % (sent, want))
 
+# And as text, in the order of its keys, because dict equality ignores that
+# order and the columns moved into `display.web_columns` with the promise
+# that the greeting would come out exactly as it did when cli.py built it.
+before_move = [{"name": name, "align": align, "wrap": width >= ENDPOINT_WIDTH,
+                "width": width or FLAGS_WIDTH}
+               for name, width, align, _gap in COLUMNS]
+check("the greeting's columns are byte for byte what they were",
+      json.dumps(greeting["columns"]) == json.dumps(before_move),
+      json.dumps(greeting["columns"]))
+
 # -- the one line the two readers are not shown alike --------------------
 #
 # The QR key is kept back from a browser, so the line pointing at it is kept

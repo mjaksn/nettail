@@ -1276,7 +1276,8 @@ try:
                                    store_path=search_path).search_enabled)
 
         code, headers, raw = post_raw(searching, "search", {})
-        while searching.search_slot.locked():
+        deadline = time.time() + TIMEOUT
+        while searching.search_slot.locked() and time.time() < deadline:
             time.sleep(0.01)
         answer = json.loads(raw.decode("utf-8"))
         check("a search is answered in the response", code == 200,
@@ -1385,6 +1386,12 @@ try:
             ("a From after its To",
              {"from": "2026-12-17T10:00", "to": "2026-12-17T09:00"},
              "From is after To"),
+            ("a span of nothing", {"last": 0},
+             "a span is a whole number of seconds, at least 1"),
+            ("a span that is a bool", {"last": True},
+             "a span is a whole number of seconds, at least 1"),
+            ("a span with a fraction", {"last": 1.5},
+             "a span is a whole number of seconds, at least 1"),
             ("an order that is neither", {"order": "sideways"},
              "an order is newest or oldest"),
             ("a cursor that is a list", {"cursor": [1004, 5]}, not_ours),
@@ -1489,22 +1496,35 @@ try:
                       "src_addr": "192.0.2.9", "dst_addr": "198.51.100.9",
                       "src_port": 1, "dst_port": 2, "proto": 6})
         spoilt.close()
-        raw_db = sqlite3.connect(damaged)
-        raw_db.execute("UPDATE flows SET record_json = '{not json'")
-        raw_db.commit()
-        raw_db.close()
-        searching.store_path = damaged
-        try:
+
+        def search_damaged():
+            searching.store_path = damaged
+            try:
+                return post_json("search", {})
+            finally:
+                searching.store_path = search_path
+
+        # Read whole first, so that the failure below is the record's and
+        # not a file the read-only connection could not open.
+        code, answer = search_damaged()
+        check("the store about to be damaged reads before it is",
+              code == 200 and answer["rows"] == [1], "%r %r" % (code, answer))
+        for name, spoiling in (("will not parse", "{not json"),
+                               ("parses as something that is not a record",
+                                "[1]")):
+            raw_db = sqlite3.connect(damaged)
+            raw_db.execute("UPDATE flows SET record_json = ?", (spoiling,))
+            raw_db.commit()
+            raw_db.close()
+            code, answer = search_damaged()
+            check("a stored record that %s is a failure too" % name,
+                  code == 500 and answer is not None
+                  and answer.get("error")
+                  == "The flow history could not be read.",
+                  "%r %r" % (code, answer))
             code, answer = post_json("search", {})
-        finally:
-            searching.store_path = search_path
-        check("a stored record that will not parse is a failure too",
-              code == 500 and answer is not None
-              and answer.get("error") == "The flow history could not be read.",
-              "%r %r" % (code, answer))
-        code, answer = post_json("search", {})
-        check("after which the next search is answered",
-              code == 200 and answer["rows"] == [5], repr(answer))
+            check("after which the next search is answered",
+                  code == 200 and answer["rows"] == [5], repr(answer))
 
         # A receive loop that never comes round: a collector on its way down.
         # The job is marked as given up on, so that a loop arriving late

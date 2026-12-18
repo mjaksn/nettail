@@ -956,7 +956,10 @@ def _ingest_id(value):
 
 
 def _address(value):
-    """An address box's contents as the store spells it, or None if empty.
+    """An address as the store spells it, or None when none was given.
+
+    None is a field left out or sent as null. An empty string is not an
+    address and is refused like any other text that is not one.
 
     Stripped, because an address pasted from somewhere else arrives with
     spaces round it, and written back out through `ipaddress`, which gives
