@@ -260,17 +260,32 @@ WEB_ENDPOINT_WIDTH = 96
 
 PAGE_FILE = "web.html"
 
+# What every page shares, kept once and spliced into each when it is loaded.
+# The live page and the search page draw rows with the same colour converter,
+# the same base style and the same flags font, and two copies of those would
+# be two things to keep in step with nothing failing when they drifted. A
+# page names where each goes with a marker inside its own inline block, so
+# it is still served as one file with one style and one script, and the
+# content security policy is hashed from the assembled text, which is the
+# text a browser is handed.
+SHARED_STYLE_FILE = "web-shared.css"
+SHARED_SCRIPT_FILE = "web-shared.js"
+SHARED_STYLE_MARK = "/*@shared-style@*/"
+SHARED_SCRIPT_MARK = "/*@shared-script@*/"
+_MARKS = re.compile(re.escape(SHARED_STYLE_MARK) + "|"
+                    + re.escape(SHARED_SCRIPT_MARK))
+
 # The flags font, and the one thing this interface serves that is not the page.
 #
-# The page is otherwise a single file on purpose, and this is the exception it
-# is worth making. A country flag is two regional indicator letters and no
-# monospace font has a glyph for the pair, so the browser falls back to
-# whatever emoji font the machine has: Windows has none that draws a flag, by
-# a decision that has held for a decade, so Chrome and Edge there draw the two
-# letters in boxes and nothing about the page could change it. Shipping 78 KB
-# of colour vector flags is what makes the browser view show the same thing on
-# every machine, which is the whole point of it being a mirror of the terminal
-# rather than a second display with its own ideas.
+# The page is otherwise served as a single file on purpose, and this is the
+# exception it is worth making. A country flag is two regional indicator
+# letters and no monospace font has a glyph for the pair, so the browser falls
+# back to whatever emoji font the machine has: Windows has none that draws a
+# flag, by a decision that has held for a decade, so Chrome and Edge there
+# draw the two letters in boxes and nothing about the page could change it.
+# Shipping 78 KB of colour vector flags is what makes the browser view show
+# the same thing on every machine, which is the whole point of it being a
+# mirror of the terminal rather than a second display with its own ideas.
 #
 # `flags-licence` beside it says where the font came from and under what
 # terms, and has to stay in the wheel with it: the artwork is CC BY 4.0, which
@@ -290,18 +305,42 @@ FONT_CACHE = "public, max-age=31536000, immutable"
 _INLINE = re.compile(r"<(script|style)\b[^>]*>(.*?)</\1>", re.S | re.I)
 
 
-def load_page():
-    """The page itself, read once from the package.
+def splice(page, style, script):
+    """`page` with the shared style and script put where its markers are.
 
-    Read at startup rather than per request, so that no part of a request ever
-    turns into a path on disk. A missing file is worth saying something about
-    rather than serving an error to a browser: it means the wheel was built
-    without the data file listed, which is a packaging mistake and looks like
-    nothing else.
+    Each marker has to be there exactly once. A missing one is a page served
+    without the converter, and a doubled one a page with two of it, and in
+    either case the browser says nothing, so both are refused here, at
+    startup, where somebody will see it. The markers are counted in the page
+    before anything goes in, and replaced in one pass with a function, so that
+    neither what the shared files contain nor the backslashes all through the
+    converter's pattern are ever read as anything but text.
     """
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), PAGE_FILE)
+    for mark in (SHARED_STYLE_MARK, SHARED_SCRIPT_MARK):
+        if page.count(mark) != 1:
+            raise ValueError("the page holds %s %d times rather than once"
+                             % (mark, page.count(mark)))
+    shared = {SHARED_STYLE_MARK: style, SHARED_SCRIPT_MARK: script}
+    return _MARKS.sub(lambda match: shared[match.group(0)], page)
+
+
+def _packaged(name):
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), name)
     with open(path, "r", encoding="utf-8") as handle:
         return handle.read()
+
+
+def load_page(name=PAGE_FILE):
+    """A page, read once from the package with the shared code spliced in.
+
+    Read at startup rather than per request, so that no part of a request ever
+    turns into a path on disk. A missing file, the page or either shared one,
+    is worth saying something about rather than serving an error to a
+    browser: it means the wheel was built without the data file listed, which
+    is a packaging mistake and looks like nothing else.
+    """
+    return splice(_packaged(name), _packaged(SHARED_STYLE_FILE),
+                  _packaged(SHARED_SCRIPT_FILE))
 
 
 def load_font():

@@ -1,0 +1,164 @@
+/* What the live page and the search page both draw with: the colours in
+   both schemes, the font stack, buttons, the table and its cells, the
+   footer with the credit, the classes the ANSI converter maps onto, and
+   the scrollbars. Spliced into each page's inline style when the page is
+   loaded, before the content security policy is hashed, so a browser is
+   handed one block of style exactly as it always was and there is one copy
+   of these rules to keep right rather than two to keep in step. Each page
+   adds what is its own after it. */
+
+:root {
+  --ground: #0b1014;
+  --panel: #121a20;
+  --panel-2: #0e161b;
+  --rule: #1f2c34;
+  --ink: #d8e4ea;
+  --ink-2: #93a7b2;
+  --ink-3: #5f7481;
+  --accent: #46c6de;
+  --good: #57d68a;
+  --warn: #e5b547;
+  --bad: #f08585;
+  --row-hover: #16222a;
+  /* The padding on either side of a cell. Named because the column
+     widths are a character count plus this, twice, and a padding
+     changed in one place and not the other puts every column out. */
+  --cell-pad: 8px;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --ground: #f7f9fa;
+    --panel: #ffffff;
+    --panel-2: #eef3f5;
+    --rule: #d5e0e5;
+    --ink: #10191e;
+    --ink-2: #4a5c66;
+    --ink-3: #778a94;
+    --accent: #0b6f8a;
+    --good: #16773c;
+    --warn: #8a5a08;
+    --bad: #ae2323;
+    --row-hover: #eaf2f5;
+  }
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--ink);
+  /* "Country Flags" is the font this collector serves, and it is first
+     because the script below registers it for the regional indicator letters
+     and nothing else: every other character walks straight past it into the
+     monospace fonts. No monospace font has a flag glyph, so without it the
+     browser falls back to whatever emoji font the machine has, and on Windows
+     that is Segoe UI Emoji, which draws the country's two letters in a pair
+     of boxes. Those three are still named after the monospace ones as the
+     fallback for a build with no font in it: they are what a Mac and a Linux
+     desktop have anyway, and Segoe UI Emoji is last of them because it is the
+     one that cannot draw a flag at all. */
+  font: 13px/1.5 "Country Flags", ui-monospace, "SFMono-Regular",
+        "Cascadia Mono", Menlo, Consolas, "DejaVu Sans Mono", "Twemoji Mozilla",
+        "Noto Color Emoji", "Apple Color Emoji", "Segoe UI Emoji", monospace;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+button {
+  font: inherit;
+  color: var(--ink-2);
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  padding: 3px 8px;
+  cursor: pointer;
+}
+button:hover:not(:disabled) { color: var(--accent); border-color: var(--accent); }
+button:disabled { opacity: .45; cursor: default; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+table { border-collapse: collapse; width: 100%; }
+
+thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--panel);
+  border-bottom: 1px solid var(--rule);
+  color: var(--ink-3);
+  font-weight: 700;
+  text-align: left;
+  letter-spacing: .08em;
+  padding: 6px var(--cell-pad);
+  white-space: nowrap;
+}
+thead th.r { text-align: right; }
+tbody td {
+  padding: 1px var(--cell-pad);
+  white-space: pre;
+  vertical-align: top;
+  border-bottom: 1px solid transparent;
+}
+tbody td.r { text-align: right; }
+/* The endpoint columns, which are the only ones that can hold something
+   long. They wrap rather than widen, so a hostname nobody expected cannot
+   push the table past the window and put a scrollbar under it. Table
+   layout tries the full width first, so this costs nothing until it is
+   the difference between wrapping and scrolling. */
+tbody td.w { white-space: pre-wrap; overflow-wrap: anywhere; }
+tbody tr.flow:hover td { background: var(--row-hover); }
+
+footer {
+  flex: none;
+  border-top: 1px solid var(--rule);
+  background: var(--panel);
+  padding: 6px 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  color: var(--ink-2);
+}
+footer span b { color: var(--ink); font-weight: 400; }
+footer span i { color: var(--ink-3); font-style: normal; }
+/* The country database's credit, which is owed rather than useful, so it is
+   dimmed to the weight of a label and sits after everything about this run. */
+footer span.credit { margin-left: auto; }
+footer span.credit a { color: var(--ink-3); text-decoration: none; }
+footer span.credit a:hover { color: var(--ink); text-decoration: underline; }
+
+/* The seven ANSI colours this program uses, with white beside them for a code
+   it does not write today, plus the 256 colour ramp behind the BYTES column.
+   Named by code so the converter can map straight onto them. */
+.a1 { font-weight: 700; }
+.a2 { opacity: .6; }
+.a31 { color: var(--bad); }
+.a32 { color: var(--good); }
+.a33 { color: var(--warn); }
+.a34 { color: #6fa5f5; }
+.a35 { color: #c98ae0; }
+.a36 { color: var(--accent); }
+.a37 { color: var(--ink); }
+.a90 { color: var(--ink-3); }
+
+/* Scrollbars, in the page's own colours rather than the browser's. The two
+   syntaxes are not alternatives: the standard properties are what Firefox and
+   recent Chrome read, the ::-webkit- rules are what everything built on older
+   Blink and WebKit reads, and between them they cover what a person is likely
+   to be looking at this in. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--rule) transparent;
+}
+::-webkit-scrollbar { width: 11px; height: 11px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: var(--rule);
+  border-radius: 6px;
+  /* A transparent border with the track showing through it is how a thumb is
+     inset without giving the track a colour of its own. */
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover { background: var(--ink-3); background-clip: content-box; }

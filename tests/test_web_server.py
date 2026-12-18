@@ -5,6 +5,8 @@ it with `urllib`. Every read carries a timeout and every server is stopped in a
 `finally`, because a suite that hangs takes a CI job with it and this one runs
 on nine of them.
 """
+import base64
+import hashlib
 import ipaddress
 import json
 import os
@@ -98,6 +100,37 @@ check("even under colour",
 check("and a cell of nothing but padding empties",
       unpad("      ") == "")
 
+# -- the splice that puts the shared code into a page -----------------------
+#
+# Pure, so it is asked about here with strings rather than through a server.
+# A marker missing or doubled is a page that would be served without the
+# converter or with two of it, and either way the browser says nothing, so
+# both are refused when the page is loaded rather than discovered in a tab.
+
+STYLE_MARK = "/*@shared-style@*/"
+SCRIPT_MARK = "/*@shared-script@*/"
+check("the splice puts each shared file where its marker is",
+      web.splice("a %s b %s" % (STYLE_MARK, SCRIPT_MARK), "S", "J")
+      == "a S b J")
+# The script holds `\x1b\[` and the like, which a replacement read as a
+# pattern would mangle. What goes in has to go in as it is.
+check("and puts it in as it is, backslashes and all",
+      web.splice("%s|%s" % (STYLE_MARK, SCRIPT_MARK), r"\1\g<0>", r"\x1b\[")
+      == r"\1\g<0>|\x1b\[")
+for why, broken in (
+        ("the style marker missing", "a %s" % SCRIPT_MARK),
+        ("the script marker missing", "a %s" % STYLE_MARK),
+        ("the style marker twice", "%s %s %s" % (STYLE_MARK, STYLE_MARK,
+                                                 SCRIPT_MARK)),
+        ("the script marker twice", "%s %s %s" % (STYLE_MARK, SCRIPT_MARK,
+                                                  SCRIPT_MARK))):
+    try:
+        web.splice(broken, "S", "J")
+        refused = False
+    except ValueError:
+        refused = True
+    check("a page with %s is refused" % why, refused)
+
 bus = Feed()
 asks = queue.Queue(maxsize=ASK_QUEUE_MAX)
 lookups = queue.Queue(maxsize=LOOKUP_QUEUE_MAX)
@@ -181,7 +214,8 @@ try:
     page = urllib.request.urlopen(
         urllib.request.Request("http://%s/t/%s/" % (host, site.token),
                                headers={"Host": host}), timeout=TIMEOUT)
-    body = page.read().decode("utf-8")
+    raw = page.read()
+    body = raw.decode("utf-8")
     check("the page is html", page.headers["Content-Type"].startswith("text/html"))
     check("and carries its policy", bool(page.headers["Content-Security-Policy"]))
     check("which forbids everything by default",
@@ -271,6 +305,106 @@ try:
           body.count("new FontFace(") == 1, str(body.count("new FontFace(")))
     check("the policy lets it fetch that font, and only from here",
           "font-src 'self'" in page.headers["Content-Security-Policy"])
+
+    # -- one copy of what the two pages share -----------------------------
+    # The colour converter, the credit link, the font loader and the base
+    # style live in two files of their own and are spliced into a page when
+    # it is loaded, so that the search page draws a row exactly as this one
+    # does without a second copy of the code to fall out of step with it.
+    # Everything above greps what is served, which is the spliced page, and
+    # that is the point: a grep of the file on disk would pass for code that
+    # no longer lives there.
+    package = os.path.dirname(os.path.abspath(web.__file__))
+
+    def packaged(name):
+        with open(os.path.join(package, name), encoding="utf-8") as handle:
+            return handle.read()
+
+    shared_script = packaged(web.SHARED_SCRIPT_FILE)
+    shared_style = packaged(web.SHARED_STYLE_FILE)
+    on_disk = packaged(web.PAGE_FILE)
+    check("the converter is in the served page exactly once",
+          body.count("function ansi(") == 1, str(body.count("function ansi(")))
+    check("and it comes from the shared script",
+          "function ansi(" in shared_script)
+    pages = [name for name in os.listdir(package) if name.endswith(".html")]
+    check("and from no page on disk",
+          not any("function ansi(" in packaged(name) for name in pages),
+          repr(pages))
+    check("no marker is left in what is served",
+          "/*@shared-style@*/" not in body and "/*@shared-script@*/" not in body
+          and "@shared-" not in body)
+    check("the page served is the page load_page assembles",
+          web.load_page("web.html") == body)
+
+    # Every function the page had, once. A splice that put the shared code in
+    # twice, or a move that left a copy behind, is a second definition that
+    # quietly wins, and nothing in the browser would say so.
+    declared = re.findall(r"function\s+([A-Za-z_$][\w$]*)\s*\(", body)
+    check("no function is declared twice in the served page",
+          len(declared) == len(set(declared)),
+          repr(sorted({n for n in declared if declared.count(n) > 1})))
+    for name in ("SGR", "cube", "ansi", "creditLink", "askedForFlags",
+                 "wantFlags"):
+        spelled = r"(?:function\s+%s\s*\(|var\s+%s\s*=)" % (name, name)
+        check("%s is defined once in what is served" % name,
+              len(re.findall(spelled, body)) == 1)
+        check("and only in the shared script, not the page on disk: %s" % name,
+              re.search(spelled, shared_script) is not None
+              and re.search(spelled, on_disk) is None)
+
+    def rule_heads(css):
+        css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+        return [head.strip() for head in re.findall(r"([^{};]+)\{", css)]
+
+    served_style = "".join(re.findall(r"<style\b[^>]*>(.*?)</style>", body, re.S))
+    heads = rule_heads(served_style)
+    # `*` heads two rules and `:root` two, one for each colour scheme, and
+    # both were so before the style was shared. Anything else heading two
+    # rules is a rule that arrived twice.
+    twice = sorted({h for h in heads if heads.count(h) > 1} - {"*", ":root"})
+    check("no other selector heads two rules in the served style",
+          not twice, repr(twice))
+    page_heads = set(rule_heads("".join(
+        re.findall(r"<style\b[^>]*>(.*?)</style>", on_disk, re.S))))
+    for head in rule_heads(shared_style):
+        check("the shared rule %s is served" % head, head in heads)
+        check("and is not also in the page on disk: %s" % head,
+              head not in page_heads)
+
+    # The policy is computed from the assembled page, so its hashes have to
+    # be of the bytes a browser is actually handed. Hashed here from the
+    # response rather than through the module's own pattern, so that the two
+    # are not the same mistake made twice.
+    policy = page.headers["Content-Security-Policy"]
+    blocks = re.findall(rb"<(script|style)\b[^>]*>(.*?)</\1>", raw, re.S | re.I)
+    check("the served page has its style and its script inline",
+          sorted(tag.lower() for tag, _ in blocks) == [b"script", b"style"],
+          repr([tag for tag, _ in blocks]))
+    for tag, inline in blocks:
+        token = "'sha256-%s'" % base64.b64encode(
+            hashlib.sha256(inline).digest()).decode("ascii")
+        check("the policy names the served %s by its hash" % tag.decode(),
+              "%s-src %s" % (tag.decode().lower(), token) in policy, policy)
+    check("and names nothing else",
+          policy.count("'sha256-") == len(blocks), policy)
+
+    # The shared script reads a BASE it does not define, and the page has to
+    # have defined it by the time that line runs, so it is the page's own
+    # definition that comes first in what is served.
+    check("the shared script reads BASE",
+          "BASE +" in shared_script)
+    check("and leaves defining it to the page",
+          re.search(r"\bvar\s+BASE\b|\bBASE\s*=[^=]", shared_script) is None)
+    check("which defines it before the shared script uses it",
+          -1 < body.find("var BASE =") < body.find("function wantFlags("))
+    # Every colour the style reads is a variable some rule in it sets, which
+    # is what a variable that moved one way and a reader that stayed would
+    # break, and a browser would fall back to the initial value in silence.
+    used = set(re.findall(r"var\((--[\w-]+)\)", body))
+    defined = set(re.findall(r"(--[\w-]+)\s*:", served_style))
+    check("every variable the page reads is defined in what is served",
+          bool(used) and used <= defined, repr(sorted(used - defined)))
 
     font = urllib.request.urlopen(
         urllib.request.Request("http://%s/t/%s/flags.woff2" % (host, site.token),

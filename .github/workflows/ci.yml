@@ -132,6 +132,11 @@ jobs:
           # it is checked here rather than discovered by somebody using it.
           page = here / "web.html"
           assert page.exists(), "web.html missing from the wheel"
+          # And the two files every page is assembled from. Left out, the
+          # page cannot be put together and a collector started with --web
+          # stops at startup.
+          assert (here / "web-shared.css").exists(), "web-shared.css missing"
+          assert (here / "web-shared.js").exists(), "web-shared.js missing"
           assert "<title>nettail</title>" in web.load_page(), "the page did not load"
           # And the font the page asks for, with the licence that has to
           # travel beside it. Left out, the browser view quietly loses its

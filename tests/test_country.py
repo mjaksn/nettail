@@ -57,7 +57,7 @@ from nettail.colour import C, PlainStream, colour_on
 from nettail.display import ENDPOINT_WIDTH, endpoint
 from nettail.statusbar import wire_line
 from nettail.values import human_bytes
-from nettail.web import WEB_ENDPOINT_WIDTH, unpad
+from nettail.web import WEB_ENDPOINT_WIDTH, load_page, unpad
 from nettail.web import load_font as web_font
 
 # ---------------------------------------------------------------------------
@@ -713,9 +713,9 @@ check("and the hostname beside it, which is the same cell",
 # from a Windows browser that had one, which is the sort of quiet loss a grep
 # is for. Segoe UI Emoji is what Windows always has and is the one of them that
 # draws the two letters instead, so anything installed beside it has to come
-# first.
-with io.open(os.path.join(ROOT, "nettail", "web.html"), encoding="utf-8") as h:
-    PAGE = h.read()
+# first. The page as it is served, with the shared style spliced in, since
+# that is where the stack lives.
+PAGE = load_page()
 
 # The declaration itself, not the page, since the comment above it names the
 # same fonts in the order it explains them rather than the order they are in.
@@ -1590,8 +1590,7 @@ check("and its startup line says nothing about db-ip",
 # the words and the address rather than writing either down. A page with
 # db-ip in it would go on crediting them for a database somebody else
 # published the moment --country-db pointed somewhere else.
-PAGE = io.open(os.path.join(ROOT, "nettail", "web.html"),
-               encoding="utf-8").read()
+PAGE = load_page()
 check("the page reads the credit off the status frame",
       "payload.credit" in PAGE)
 check("the README sends a reader to the same DB-IP page the fallback does",
