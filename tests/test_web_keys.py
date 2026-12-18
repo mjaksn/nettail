@@ -457,8 +457,9 @@ check("the greeting carries every column and no others",
 for sent, (name, width, align, _gap) in zip(greeting["columns"], COLUMNS, strict=True):
     # FLAGS is the one column COLUMNS gives no width, having nothing padded
     # against it on a terminal, and FLAGS_WIDTH is what the table sizes it
-    # by instead. Written the same way here as in cli.py deliberately: if
-    # the fallback moves, this has to be read again rather than pass.
+    # by instead. Written the same way here as in `display.web_columns`
+    # deliberately: if the fallback moves, this has to be read again rather
+    # than pass.
     want = {"name": name, "align": align,
             "wrap": width >= ENDPOINT_WIDTH,
             "width": width or FLAGS_WIDTH}

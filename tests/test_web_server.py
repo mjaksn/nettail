@@ -7,10 +7,14 @@ on nine of them.
 """
 import ipaddress
 import json
+import os
 import queue
 import re
 import socket
+import sqlite3
 import struct
+import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -18,6 +22,7 @@ import urllib.request
 
 from harness import check, finish
 
+from nettail import display, store, web
 from nettail.feed import Feed
 from nettail.web import (
     ASK_QUEUE_MAX,
@@ -121,6 +126,49 @@ def post(route, payload, origin=None):
             return answer.status
     except urllib.error.HTTPError as exc:
         return exc.code
+
+
+def post_raw(target, route, payload, origin=None):
+    """POST to `target` and give back the code, the headers and the body.
+
+    The search route answers in the response itself, refusals included, so
+    unlike `post` this keeps what was said as well as the code.
+    """
+    there = "127.0.0.1:%d" % target.port
+    headers = {"Host": there, "Content-Type": "application/json"}
+    if origin:
+        headers["Origin"] = origin
+    request = urllib.request.Request(
+        "http://%s/t/%s/%s" % (there, target.token, route),
+        data=json.dumps(payload).encode("utf-8"), headers=headers,
+        method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=TIMEOUT) as answer:
+            return answer.status, answer.headers, answer.read()
+    except urllib.error.HTTPError as exc:
+        with exc:
+            return exc.code, exc.headers, exc.read()
+
+
+def post_json(route, payload, to=None, origin=None):
+    """POST a search and give back the code and the parsed answer.
+
+    The answer is None when it was not json, which is what the refusals
+    made before the search route is reached look like. Waits for the slot
+    to come free before returning: it is released after the answer is
+    written, so a check that posted again at once could find it still held
+    and read a busy refusal that is no fault of the route.
+    """
+    target = to if to is not None else searching
+    code, _headers, raw = post_raw(target, route, payload, origin)
+    deadline = time.time() + TIMEOUT
+    while target.search_slot.locked() and time.time() < deadline:
+        time.sleep(0.01)
+    try:
+        return code, json.loads(raw.decode("utf-8"))
+    except ValueError:
+        return code, None
+
 
 check("starting reports a url", url.startswith("http://127.0.0.1:"))
 check("with the token in the path", "/t/%s/" % site.token in url)
@@ -1130,6 +1178,387 @@ try:
                   exc.code == 503, str(exc.code))
     finally:
         closing.stop(timeout=1.0)
+
+    # -- searching the stored flows ---------------------------------------
+    #
+    # The one route that answers with its result, since the search page has
+    # no stream for one to arrive on. The request thread validates, takes the
+    # one search slot, walks the store through a read-only connection of its
+    # own and hands the records to the receive thread to draw. A thread in the
+    # suite stands in for the receive thread here, and answers with how many
+    # records it was handed, which is what lets a check see what the walk
+    # found without anything being drawn.
+
+    # The columns a search answer carries are the greeting's, moved into
+    # display.py so that two callers share one list. Compared as text rather
+    # than as dicts, because dict equality ignores the order of the keys and
+    # the greeting has to come out exactly as it did before the move.
+    before_move = [{"name": name, "align": align,
+                    "wrap": width >= display.ENDPOINT_WIDTH,
+                    "width": width or display.FLAGS_WIDTH}
+                   for name, width, align, _gap in display.COLUMNS]
+    check("web_columns is the list the greeting carried, byte for byte",
+          json.dumps(display.web_columns()) == json.dumps(before_move))
+
+    # Without a store there is nothing to search, and the route says so in
+    # the words the history route uses.
+    code, _headers, raw = post_raw(site, "search", {})
+    check("a collector with no store refuses a search",
+          code == 404 and b"this collector keeps no flow history" in raw,
+          "%r %r" % (code, raw))
+    plain_stream = open_stream(site)
+    try:
+        frames = read_frames(plain_stream, 1)
+        check("and its greeting says there is no search",
+              bool(frames) and frames[0][1].get("search") is False,
+              repr(frames))
+    finally:
+        plain_stream.close()
+    deadline = time.time() + TIMEOUT
+    while bus.clients and time.time() < deadline:
+        time.sleep(0.05)
+
+    search_dir = tempfile.mkdtemp(prefix="nettail-web-search-")
+    search_path = os.path.join(search_dir, "flows.sqlite3")
+    writer = store.FlowStore(search_path, retention_days=7)
+
+    def stored(src, dst, sport, dport, received):
+        return writer.write({
+            "_received": received, "_timestamp": received,
+            "_exporter": "192.0.2.254", "_version": 5, "src_addr": src,
+            "dst_addr": dst, "src_port": sport, "dst_port": dport,
+            "proto": 6, "octets": 100, "packets": 1})
+
+    stored("192.0.2.1", "198.51.100.1", 40001, 443, 1000.0)
+    stored("2001:db8::1", "203.0.113.5", 40002, 53, 1001.0)
+    stored("192.0.2.2", "198.51.100.2", 5000, 0, 1002.0)
+    stored("192.0.2.3", "198.51.100.3", 40004, 80, 1003.0)
+    stored("192.0.2.4", "198.51.100.4", 40005, 443, 1004.0)
+    writer.flush()
+
+    # The stand-in for the receive loop. It keeps every job it is handed so
+    # that a check can read what the request thread asked for, and answers
+    # each the way the brief for the real one says an answer is shaped.
+    drained = queue.Queue(maxsize=2)
+    taken = []
+
+    def stand_in():
+        while True:
+            job = drained.get()
+            if job is None:
+                return
+            taken.append(job)
+            job.reply.put({"rows": [len(job.result.records)], "summary": "s",
+                           "button": None, "cursor": None, "countries": False,
+                           "credit": None})
+
+    threading.Thread(target=stand_in, daemon=True).start()
+    columns = [{"name": "X", "align": "<", "wrap": False, "width": 4}]
+    searching = WebInterface(Feed(), queue.Queue(maxsize=8), {"e"},
+                             bind="127.0.0.1", port=0, searches=drained,
+                             store_path=search_path, columns=columns)
+    searching.start()
+    unanswered = queue.Queue(maxsize=web.SEARCH_QUEUE_MAX)
+    silent = WebInterface(Feed(), queue.Queue(maxsize=8), set(),
+                          bind="127.0.0.1", port=0, searches=unanswered,
+                          store_path=search_path, columns=columns)
+    silent.start()
+    watcher_only = WebInterface(Feed(), queue.Queue(maxsize=8), set(),
+                                bind="127.0.0.1", port=0, readonly=True,
+                                searches=drained, store_path=search_path,
+                                columns=columns)
+    watcher_only.start()
+    try:
+        check("a search needs a queue and a store both",
+              searching.search_enabled and not WebInterface(
+                  Feed(), queue.Queue(), set(), searches=drained).search_enabled
+              and not WebInterface(Feed(), queue.Queue(), set(),
+                                   store_path=search_path).search_enabled)
+
+        code, headers, raw = post_raw(searching, "search", {})
+        while searching.search_slot.locked():
+            time.sleep(0.01)
+        answer = json.loads(raw.decode("utf-8"))
+        check("a search is answered in the response", code == 200,
+              "%r %r" % (code, raw))
+        check("as json that is not kept",
+              headers["Content-Type"].startswith("application/json")
+              and headers["Cache-Control"] == "no-store", repr(dict(headers)))
+        check("carrying what the receive loop drew from every stored flow",
+              answer.get("rows") == [5] and answer.get("summary") == "s",
+              repr(answer))
+        check("and the columns it was given", answer.get("columns") == columns,
+              repr(answer.get("columns")))
+        check("and the zone the times are in",
+              str(answer.get("zone", "")).startswith("collector time, UTC"),
+              repr(answer.get("zone")))
+        check("and the timeframe as the boxes write it, from the beginning",
+              "from" in answer and answer["from"] is None
+              and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d",
+                               str(answer.get("to"))) is not None,
+              repr((answer.get("from"), answer.get("to"))))
+        job = taken[-1] if taken else None
+        check("the receive loop was handed a job with the ask on it",
+              isinstance(job, web.SearchJob) and job.ask.after is None
+              and job.ask.shown == 0 and job.ask.day is None
+              and job.ask.query.newest is True, repr(job and job.ask))
+
+        # Review Focus 2: an address typed in another spelling, with spaces
+        # round it from a paste, finds the flow stored in the decoder's.
+        code, answer = post_json("search", {"src": " 2001:DB8::0001 "})
+        check("an IPv6 address typed another way finds the stored flow",
+              code == 200 and answer["rows"] == [1]
+              and taken[-1].ask.query.src == "2001:db8::1"
+              and taken[-1].result.records[0]["src_addr"] == "2001:db8::1",
+              repr(answer))
+        # Review Focus 1: port 0 is a port and not the absence of one.
+        code, answer = post_json("search", {"port": 0})
+        check("port 0 is searched for, not taken as no port",
+              code == 200 and answer["rows"] == [1]
+              and taken[-1].ask.query.port == 0
+              and taken[-1].result.records[0]["dst_port"] == 0, repr(answer))
+        code, answer = post_json("search", {"order": "oldest",
+                                            "dst": "198.51.100.1"})
+        check("an order and a destination reach the query",
+              code == 200 and answer["rows"] == [1]
+              and taken[-1].ask.query.newest is False
+              and taken[-1].ask.query.dst == "198.51.100.1", repr(answer))
+
+        # A continue runs over the bounds its first page resolved, so its
+        # cursor carries them and they beat anything the clock says now.
+        # Both numbers of `at` are integers here, because a browser writes
+        # 1004.0 back as 1004.
+        cursor = {"at": [1004, 5], "shown": 7, "day": "2026-12-17",
+                  "lo": 1001, "hi": 1003}
+        code, answer = post_json("search", {"cursor": cursor})
+        asked = taken[-1].ask if taken else None
+        check("a cursor written back with whole numbers is taken",
+              code == 200, "%r %r" % (code, answer))
+        check("and the search runs over its bounds, after its position",
+              answer is not None and answer.get("rows") == [3]
+              and asked.query.lo == 1001.0 and asked.query.hi == 1003.0
+              and tuple(asked.after) == (1004.0, 5),
+              repr((answer, asked)))
+        check("carrying on its count and its day",
+              asked.shown == 7 and asked.day == "2026-12-17", repr(asked))
+
+        # A span longer than the clock has run reaches back past 1970, and
+        # is the whole history rather than a time nothing can write down.
+        for name, span in (("longer than the clock has run", 4 * 10 ** 9),
+                           ("too large for a float", 10 ** 400)):
+            code, answer = post_json("search", {"last": span})
+            check("a span %s is every stored flow" % name,
+                  code == 200 and answer["rows"] == [5]
+                  and answer["from"] is None, "%r %r" % (code, answer))
+
+        good = {"at": [1004, 5], "shown": 0, "day": None, "lo": 1001,
+                "hi": 1003}
+
+        def bent(**change):
+            made = dict(good)
+            made.update(change)
+            return made
+
+        not_ours = "that is not a cursor this collector gave"
+        for name, payload, sentence in (
+            ("a field it does not know", {"extra": 1},
+             "that is not a search this collector takes"),
+            ("a body that is not an object", [1],
+             "that is not a search this collector takes"),
+            ("a source that is not an address", {"src": "not-an-address"},
+             "an address is one IPv4 or IPv6 address"),
+            ("an address given as a number", {"dst": 3221225985},
+             "an address is one IPv4 or IPv6 address"),
+            ("a port that is a bool", {"port": True},
+             "a port is a whole number from 0 to 65535"),
+            ("a port past 65535", {"port": 70000},
+             "a port is a whole number from 0 to 65535"),
+            ("a negative port", {"port": -1},
+             "a port is a whole number from 0 to 65535"),
+            ("a port with a fraction", {"port": 80.5},
+             "a port is a whole number from 0 to 65535"),
+            ("a From that is not a time", {"from": "yesterday"},
+             "a time is written YYYY-MM-DDTHH:MM"),
+            ("a span beside a From",
+             {"from": "2026-12-17T09:00", "last": 3600},
+             "a span and a From or To cannot both be given"),
+            ("a From after its To",
+             {"from": "2026-12-17T10:00", "to": "2026-12-17T09:00"},
+             "From is after To"),
+            ("an order that is neither", {"order": "sideways"},
+             "an order is newest or oldest"),
+            ("a cursor that is a list", {"cursor": [1004, 5]}, not_ours),
+            ("a cursor whose position holds a bool",
+             {"cursor": bent(at=[True, 5])}, not_ours),
+            ("a cursor beside a span", {"cursor": good, "last": 3600}, not_ours),
+            ("a cursor beside a From",
+             {"cursor": good, "from": "2026-12-17T09:00"}, not_ours),
+            ("a cursor missing its day",
+             {"cursor": {k: v for k, v in good.items() if k != "day"}},
+             not_ours),
+            ("a cursor with a field of its own", {"cursor": bent(x=1)},
+             not_ours),
+            ("a time too large for a float", {"cursor": bent(at=[10 ** 400, 5])},
+             not_ours),
+            ("a time past the year 3000", {"cursor": bent(at=[1e18, 5])},
+             not_ours),
+            ("a time before 1970", {"cursor": bent(at=[-1, 5])}, not_ours),
+            ("a time that is not a number",
+             {"cursor": bent(at=[float("nan"), 5])}, not_ours),
+            ("an ingest id SQLite cannot hold",
+             {"cursor": bent(at=[1004, 2 ** 63])}, not_ours),
+            ("an ingest id with a fraction", {"cursor": bent(at=[1004, 1.5])},
+             not_ours),
+            ("a position of three numbers", {"cursor": bent(at=[1004, 5, 6])},
+             not_ours),
+            ("a negative count", {"cursor": bent(shown=-1)}, not_ours),
+            ("a lower bound too large for a float",
+             {"cursor": bent(lo=10 ** 400)}, not_ours),
+            ("a negative upper bound", {"cursor": bent(hi=-5)}, not_ours),
+            ("a day no calendar has", {"cursor": bent(day="2026-13-45")},
+             not_ours),
+            ("a day in words", {"cursor": bent(day="yesterday")}, not_ours),
+            ("a day without its dashes", {"cursor": bent(day="20261217")},
+             not_ours),
+        ):
+            code, answer = post_json("search", payload)
+            check("a search is refused for %s" % name,
+                  code == 400 and answer is not None
+                  and answer.get("error") == sentence,
+                  "%r %r" % (code, answer))
+            check("and the refusal still carries the columns and the zone",
+                  answer is not None and answer.get("columns") == columns
+                  and str(answer.get("zone", "")).startswith("collector time"),
+                  repr(answer))
+        code, headers, _raw = post_raw(searching, "search", {"port": -1})
+        check("a refusal closes the connection",
+              code == 400 and headers["Connection"] == "close",
+              repr(dict(headers)))
+        check("and nothing refused reached the receive loop",
+              drained.empty(), repr(list(drained.queue)))
+        code, answer = post_json("search", {"port": 443})
+        check("a search after the refusals is answered",
+              code == 200 and answer["rows"] == [2], repr(answer))
+
+        # One search at a time, from any browser.
+        searching.search_slot.acquire()
+        try:
+            code, _headers, raw = post_raw(searching, "search", {})
+        finally:
+            searching.search_slot.release()
+        answer = json.loads(raw.decode("utf-8")) if code == 503 else None
+        check("a second search while one runs is refused",
+              code == 503 and answer is not None and answer.get("error")
+              == "Another search is running. Try again in a moment.",
+              "%r %r" % (code, raw))
+        check("with the columns and the zone, for a page that opened into it",
+              answer is not None and answer.get("columns") == columns
+              and "zone" in answer, repr(answer))
+        code, answer = post_json("search", {})
+        check("and the next search after it is answered",
+              code == 200 and answer["rows"] == [5], repr(answer))
+
+        # Review Focus 4: a store that cannot be read is a failure with a
+        # sentence, never an empty result.
+        missing = os.path.join(search_dir, "missing.sqlite3")
+        searching.store_path = missing
+        try:
+            code, answer = post_json("search", {})
+        finally:
+            searching.store_path = search_path
+        check("a store that is not there is a failure, not no rows",
+              code == 500 and answer is not None
+              and answer.get("error") == "The flow history could not be read."
+              and "rows" not in answer, "%r %r" % (code, answer))
+        check("with the columns and the zone",
+              answer is not None and answer.get("columns") == columns
+              and "zone" in answer, repr(answer))
+        check("and the search made no file where it looked",
+              not os.path.exists(missing))
+        check("and gave its slot back", not searching.search_slot.locked())
+        code, answer = post_json("search", {})
+        check("so the next search is answered",
+              code == 200 and answer["rows"] == [5], repr(answer))
+
+        # A row whose record will not parse is a store that cannot be read,
+        # not a connection dropped with nothing said.
+        damaged = os.path.join(search_dir, "damaged.sqlite3")
+        spoilt = store.FlowStore(damaged, retention_days=7)
+        spoilt.write({"_received": 1000.0, "_timestamp": 1000.0,
+                      "_exporter": "192.0.2.254", "_version": 5,
+                      "src_addr": "192.0.2.9", "dst_addr": "198.51.100.9",
+                      "src_port": 1, "dst_port": 2, "proto": 6})
+        spoilt.close()
+        raw_db = sqlite3.connect(damaged)
+        raw_db.execute("UPDATE flows SET record_json = '{not json'")
+        raw_db.commit()
+        raw_db.close()
+        searching.store_path = damaged
+        try:
+            code, answer = post_json("search", {})
+        finally:
+            searching.store_path = search_path
+        check("a stored record that will not parse is a failure too",
+              code == 500 and answer is not None
+              and answer.get("error") == "The flow history could not be read.",
+              "%r %r" % (code, answer))
+        code, answer = post_json("search", {})
+        check("after which the next search is answered",
+              code == 200 and answer["rows"] == [5], repr(answer))
+
+        # A receive loop that never comes round: a collector on its way down.
+        # The job is marked as given up on, so that a loop arriving late
+        # skips it rather than drawing rows nobody will read.
+        waited = web.SEARCH_WAIT
+        web.SEARCH_WAIT = 0.2
+        try:
+            code, answer = post_json("search", {}, to=silent)
+        finally:
+            web.SEARCH_WAIT = waited
+        check("a search nobody draws is answered in time anyway",
+              code == 503 and answer is not None and answer.get("error")
+              == "The collector did not answer in time.",
+              "%r %r" % (code, answer))
+        try:
+            left = unanswered.get_nowait()
+        except queue.Empty:
+            left = None
+        check("and the job it left behind is marked as given up on",
+              left is not None and left.abandoned.is_set())
+        check("and the slot is free again", not silent.search_slot.locked())
+        # A queue the loop is not draining is refused rather than waited on.
+        while not unanswered.full():
+            unanswered.put_nowait(None)
+        code, answer = post_json("search", {}, to=silent)
+        check("a full hand-over queue is the busy refusal",
+              code == 503 and answer is not None and answer.get("error")
+              == "Another search is running. Try again in a moment.",
+              "%r %r" % (code, answer))
+        check("and gives the slot back too", not silent.search_slot.locked())
+
+        # Reading changes nothing the collector is doing.
+        code, answer = post_json("search", {}, to=watcher_only)
+        check("a display-only collector still answers a search",
+              code == 200 and answer["rows"] == [5], "%r %r" % (code, answer))
+
+        code, answer = post_json("search", {}, origin="http://evil.example.com")
+        check("a foreign origin is refused, as on every control route",
+              code == 403, repr(code))
+
+        search_stream = open_stream(searching)
+        try:
+            frames = read_frames(search_stream, 1)
+            check("a collector with a store greets with a search on offer",
+                  bool(frames) and frames[0][1].get("search") is True,
+                  repr(frames))
+        finally:
+            search_stream.close()
+    finally:
+        drained.put(None, timeout=TIMEOUT)
+        searching.stop(timeout=1.0)
+        silent.stop(timeout=1.0)
+        watcher_only.stop(timeout=1.0)
+        writer.close()
 
     # -- shutting down ----------------------------------------------------
     #

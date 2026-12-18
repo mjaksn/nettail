@@ -164,6 +164,32 @@ COLUMNS = (
 # whatever the flags were.
 FLAGS_WIDTH = len(tcp_flags_str(0))
 
+
+def web_columns():
+    """The columns as a browser is told them, in the greeting and in every
+    search answer.
+
+    Built here rather than at either caller, so that the live page and the
+    search page lay their tables out from one list: two copies would be two
+    things to keep in step, and a page drawn from the stale one would be
+    silently a column out.
+    """
+    return [{"name": name, "align": align,
+             # A column wide enough on a terminal to hold an address, a port,
+             # a service and a hostname is the one that can be long enough to
+             # push a table wider than the window. Said here rather than
+             # worked out in the page, which would mean naming the columns
+             # over there and having two lists to keep in step.
+             "wrap": width >= ENDPOINT_WIDTH,
+             # What the page lays the column out at, so that a width lives in
+             # one file and not in two. FLAGS is the only column COLUMNS gives
+             # no width, because a terminal pads nothing against it, and a
+             # table has to size it anyway: hence the fallback rather than a
+             # zero the page would have to interpret.
+             "width": width or FLAGS_WIDTH}
+            for name, width, align, _gap in COLUMNS]
+
+
 HEADER_LINE = "".join(
     " " * gap + format(name, "%s%d" % (align, width))
     for name, width, align, gap in COLUMNS

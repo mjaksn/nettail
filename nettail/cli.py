@@ -38,9 +38,6 @@ from .colour import (
     strip_payload,
 )
 from .display import (
-    COLUMNS,
-    ENDPOINT_WIDTH,
-    FLAGS_WIDTH,
     HEADER_LINE,
     address_colour,
     extra_lines,
@@ -48,6 +45,7 @@ from .display import (
     proto_colour,
     render,
     row_cells,
+    web_columns,
 )
 from .feed import Feed
 from .keys import (
@@ -2569,22 +2567,7 @@ def main():
         # builds its table head and its buttons from what this program actually
         # does rather than from a second list written down in the page and left
         # to go stale. Nothing about the display is spelled out twice.
-        "columns": [{"name": name, "align": align,
-                     # A column wide enough on a terminal to hold an
-                     # address, a port, a service and a hostname is the
-                     # one that can be long enough to push a table wider
-                     # than the window. Said here rather than worked out
-                     # in the page, which would mean naming the columns
-                     # over there and having two lists to keep in step.
-                     "wrap": width >= ENDPOINT_WIDTH,
-                     # What the page lays the column out at, so that a
-                     # width lives in one file and not in two. FLAGS is
-                     # the only column COLUMNS gives no width, because a
-                     # terminal pads nothing against it, and a table has
-                     # to size it anyway: hence the fallback rather than
-                     # a zero the page would have to interpret.
-                     "width": width or FLAGS_WIDTH}
-                    for name, width, align, _gap in COLUMNS],
+        "columns": web_columns(),
         "keys": [{"key": key, "doc": doc} for key, doc in web_buttons()],
         # Every key the browser may press, as the characters a keypress
         # actually produces. A superset of the buttons above: the help key
