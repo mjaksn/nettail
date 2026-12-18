@@ -17,6 +17,8 @@ import sqlite3
 import sys
 import time
 
+from netflume import flow_endpoints
+
 SCHEMA_VERSION = 1
 DB_NAME = "flows.sqlite3"
 DEFAULT_PRUNE_CADENCE = 12 * 60 * 60
@@ -198,6 +200,12 @@ class FlowStore:
     def write(self, record):
         """Append one shown flow to durable history."""
         self._next_id += 1
+        # The indexed columns hold the address the row draws, not the raw
+        # field: a flow with only post-NAT addresses has none under
+        # `src_addr`, and the row, the filter and the tally all ask
+        # `flow_endpoints`. `record_json` still carries the record as it
+        # arrived.
+        src, dst = flow_endpoints(record)
         self._db.execute(
             """
             INSERT INTO flows (
@@ -212,8 +220,8 @@ class FlowStore:
                 float(record["_timestamp"]),
                 str(record["_exporter"]),
                 int(record["_version"]),
-                record.get("src_addr"),
-                record.get("dst_addr"),
+                src,
+                dst,
                 record.get("src_port"),
                 record.get("dst_port"),
                 record.get("proto"),

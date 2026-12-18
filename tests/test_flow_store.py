@@ -182,4 +182,17 @@ check("and the commit cadence in seconds",
       store.describe("flows.sqlite3", 14, store.DEFAULT_PRUNE_CADENCE,
                      store.DEFAULT_COMMIT_CADENCE))
 
+# --- the indexed addresses are the ones a row draws ---------------------------
+nat_store = store.FlowStore(os.path.join(work, "nat.sqlite3"), retention_days=7)
+nat = dict(record, src_addr=None, dst_addr=None,
+           post_nat_src_addr="192.0.2.7", post_nat_dst_addr="198.51.100.9")
+nat_store.write(nat)
+row = nat_store.latest()
+check("a flow with only post-NAT addresses is stored under them",
+      (row["src_addr"], row["dst_addr"]) == ("192.0.2.7", "198.51.100.9"),
+      str(row))
+check("and its record is kept as it arrived",
+      json.loads(row["record_json"])["src_addr"] is None)
+nat_store.close()
+
 finish("flow store")
