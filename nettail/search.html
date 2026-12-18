@@ -1,0 +1,455 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>nettail search</title>
+<style>
+/* web-shared.css goes in on the next line when the page is loaded, so what
+   this page shares with the live page comes first and is one copy. */
+/*@shared-style@*/
+header {
+  flex: none;
+  border-bottom: 1px solid var(--rule);
+  background: var(--panel);
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.brand { font-weight: 700; color: var(--accent); letter-spacing: .04em; }
+.where { color: var(--ink-2); }
+.spacer { flex: 1 1 auto; }
+header a { color: var(--ink-2); text-decoration: none; }
+header a:hover { color: var(--accent); text-decoration: underline; }
+
+/* the search form
+
+   One row of boxes that wraps on a narrow window, under the header and in
+   the panel's second colour, as the key drawer is on the live page. */
+#ask {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 12px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--rule);
+  background: var(--panel-2);
+}
+#ask label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--ink-3);
+}
+#ask input, #ask select {
+  font: inherit;
+  color: var(--ink);
+  background: var(--ground);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  padding: 3px 8px;
+}
+#ask input::placeholder { color: var(--ink-3); }
+/* Wide enough for an IPv6 address written out, which is the longest thing
+   a reader is likely to paste here. */
+#src, #dst { width: 30ch; }
+#port { width: 8ch; }
+/* Lit by the browser when the box holds something other than digits. The
+   collector still decides, and says why in the line under the table. */
+#port:invalid { border-color: var(--warn); }
+#ask input:focus, #ask select:focus { border-color: var(--accent); outline: none; }
+#ask .group { display: flex; gap: 4px; align-items: center; }
+#zone { color: var(--ink-3); align-self: center; }
+
+main { flex: 1 1 auto; overflow: auto; }
+/* Fixed, from the widths every answer carries, for the reason the live
+   page's table is: a column settled before any row is read, rather than a
+   pass over every row each time one is added. Named by id, as there. */
+#flows { table-layout: fixed; }
+/* A day line spans the table and is the collector's own words, so it is
+   drawn as prose is on the live page, a little apart from the rows. */
+tbody tr.day td {
+  white-space: normal;
+  padding: 8px 8px 2px 8px;
+  color: var(--accent);
+  border-bottom: 1px solid var(--rule);
+}
+#after {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 10px 12px 14px 12px;
+}
+#summary { color: var(--ink-2); }
+#summary[data-refused="1"] { color: var(--bad); }
+footer[hidden] { display: none; }
+</style>
+</head>
+<body>
+<header>
+  <span class="brand">nettail</span>
+  <span class="where">searching the stored flows</span>
+  <span class="spacer"></span>
+  <a id="liveLink">Live view</a>
+</header>
+<div id="ask">
+  <label>Source
+    <input type="text" id="src" spellcheck="false" autocomplete="off"
+           placeholder="any address">
+  </label>
+  <label>Destination
+    <input type="text" id="dst" spellcheck="false" autocomplete="off"
+           placeholder="any address">
+  </label>
+  <label>Port
+    <input type="text" id="port" inputmode="numeric" pattern="[0-9]*"
+           spellcheck="false" autocomplete="off" placeholder="any"
+           title="Either port of a flow, its source or its destination.">
+  </label>
+  <label>From
+    <input type="datetime-local" id="from"
+           title="The timeframe is matched on when a flow arrived at the collector, which can be a little after the time its row shows.">
+  </label>
+  <label>To
+    <input type="datetime-local" id="to"
+           title="The timeframe is matched on when a flow arrived at the collector, which can be a little after the time its row shows.">
+  </label>
+  <span id="zone"></span>
+  <label>Order
+    <select id="order">
+      <option value="newest">newest first</option>
+      <option value="oldest">oldest first</option>
+    </select>
+  </label>
+  <span class="group">
+    <button type="button" id="go">Search</button>
+  </span>
+  <span class="group">
+    <button type="button" id="lastHour">last hour</button>
+    <button type="button" id="lastDay">last day</button>
+    <button type="button" id="everything">everything</button>
+  </span>
+</div>
+<main id="scroll">
+  <table id="flows">
+    <colgroup id="cols"></colgroup>
+    <thead><tr id="head"></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <div id="after">
+    <span id="summary"></span>
+    <button type="button" id="more" hidden></button>
+  </div>
+</main>
+<footer id="status" hidden></footer>
+<script>
+(function () {
+  "use strict";
+
+  // Everything is addressed relative to the token already in the path, as on
+  // the live page, but this page is not where that path ends. It answers at
+  // .../t/<token>/search, and what it asks for sits beside it rather than
+  // under it: the flags font is .../t/<token>/flags.woff2, and a search is
+  // posted to .../t/<token>/search, this page's own address. The live page's
+  // BASE, its address with any trailing slashes off, would here put both
+  // one step too deep. So this BASE is the live page's, which is this
+  // address with any trailing slashes and then its last step taken off, and
+  // the shared script's font address and the post below come out right.
+  var BASE = location.pathname.replace(/\/+$/, "").replace(/\/search$/, "");
+
+  // web-shared.js goes in on the next line when the page is loaded: the font
+  // loader, the ANSI converter and the credit link. After BASE, which it reads.
+/*@shared-script@*/
+  var rows = document.getElementById("rows");
+  var head = document.getElementById("head");
+  var colgroup = document.getElementById("cols");
+  var scroller = document.getElementById("scroll");
+  var summaryBox = document.getElementById("summary");
+  var moreButton = document.getElementById("more");
+  var zoneBox = document.getElementById("zone");
+  var statusBar = document.getElementById("status");
+  var srcBox = document.getElementById("src");
+  var dstBox = document.getElementById("dst");
+  var portBox = document.getElementById("port");
+  var fromBox = document.getElementById("from");
+  var toBox = document.getElementById("to");
+  var orderBox = document.getElementById("order");
+  var goButton = document.getElementById("go");
+  // The three presets, and the span each one posts. Everything is null,
+  // which posts no span and no timeframe at all, and is every stored flow.
+  var presets = [
+    [document.getElementById("lastHour"), 3600],
+    [document.getElementById("lastDay"), 86400],
+    [document.getElementById("everything"), null]
+  ];
+
+  document.getElementById("liveLink").setAttribute("href", BASE + "/");
+
+  var columns = [];
+  // Whether a search is out. One at a time from this tab, which is what
+  // keeps an answer from landing in a table emptied for a later search.
+  var busy = false;
+  // What the last search sent, apart from its timeframe. A continue posts
+  // exactly this again, kept here rather than read off the boxes, so that a
+  // box edited since cannot change the search halfway through its pages.
+  var sent = null;
+  // The cursor the last answer gave, which carries the timeframe and where
+  // the walk had got to. The collector's own, handed back unread.
+  var cursor = null;
+
+  // The page's one sentence of its own. Every other word under the table is
+  // the collector's, and this is said only when no collector answered.
+  var UNREACHED = "The collector could not be reached, so nothing was searched.";
+
+  // ---- the table -------------------------------------------------------
+
+  // The head and the colgroup, out of the widths every answer carries, as
+  // the live page builds them out of its greeting's. A width in characters
+  // is a width on the page, since the font is monospace, and the endpoint
+  // columns are left to share what remains.
+  function buildHead(cols) {
+    columns = cols;
+    head.textContent = "";
+    colgroup.textContent = "";
+    cols.forEach(function (col) {
+      var sizer = document.createElement("col");
+      if (!col.wrap && col.width) {
+        sizer.style.width = "calc(" + col.width
+                          + "ch + var(--cell-pad) * 2)";
+      }
+      colgroup.appendChild(sizer);
+
+      var th = document.createElement("th");
+      th.textContent = col.name;
+      if (col.align === ">") { th.className = "r"; }
+      head.appendChild(th);
+    });
+  }
+
+  // One flow's rows: the row, and what the p and v keys put under it, built
+  // as the live page builds them. A searched row cannot be clicked, since it
+  // was never in the live ring, so it carries nothing to ask about.
+  function flowRows(item) {
+    var cells = item.cells || [];
+    var tr = document.createElement("tr");
+    tr.className = "flow";
+    for (var i = 0; i < columns.length; i++) {
+      var td = document.createElement("td");
+      var classes = [];
+      if (columns[i].align === ">") { classes.push("r"); }
+      if (columns[i].wrap) { classes.push("w"); }
+      if (classes.length) { td.className = classes.join(" "); }
+      td.appendChild(ansi(String(cells[i] === undefined ? "" : cells[i])));
+      tr.appendChild(td);
+    }
+    var built = [tr];
+    (item.extra || []).forEach(function (line) {
+      var extra = document.createElement("tr");
+      extra.className = "extra";
+      var cell = document.createElement("td");
+      cell.colSpan = Math.max(columns.length, 1);
+      cell.appendChild(ansi(String(line)));
+      extra.appendChild(cell);
+      built.push(extra);
+    });
+    return built;
+  }
+
+  // A day line, spanning the table. Plain text: the collector spelled the
+  // day out, and nothing in it is painted.
+  function dayRow(text) {
+    var tr = document.createElement("tr");
+    tr.className = "day";
+    var td = document.createElement("td");
+    td.colSpan = Math.max(columns.length, 1);
+    td.textContent = String(text);
+    tr.appendChild(td);
+    return tr;
+  }
+
+  // ---- asking ----------------------------------------------------------
+
+  // An address box as the collector is sent it: left out when empty, and
+  // otherwise exactly as typed. The collector reads it, spaces and all, and
+  // an empty string would be refused as an address rather than taken as
+  // none.
+  function address(box) {
+    return box.value.trim() === "" ? undefined : box.value;
+  }
+
+  // The port as a number when it is digits, so that the collector is sent
+  // what it takes, and as the text otherwise, so that the collector is what
+  // refuses it and says why. Never a number made of anything else: NaN goes
+  // over the wire as null, which means no port at all, and a search of every
+  // port would be the answer to a typing mistake. Tested against the empty
+  // string rather than for truth, since port 0 is a port.
+  function port() {
+    var text = portBox.value.trim();
+    if (text === "") { return undefined; }
+    return /^[0-9]+$/.test(text) ? Number(text) : text;
+  }
+
+  function setBusy(now) {
+    busy = now;
+    goButton.disabled = now;
+    moreButton.disabled = now;
+    presets.forEach(function (preset) { preset[0].disabled = now; });
+  }
+
+  // A new search, from the boxes when `span` is undefined, or from a preset
+  // when it is a number of seconds or null. It empties the table now rather
+  // than when the answer comes, so that what is on the page is never rows
+  // from a search the reader has already moved on from.
+  function search(span) {
+    if (busy) { return; }
+    sent = { src: address(srcBox), dst: address(dstBox), port: port(),
+             order: orderBox.value };
+    var ask = { src: sent.src, dst: sent.dst, port: sent.port,
+                order: sent.order };
+    if (span === undefined) {
+      // The boxes' own values, untouched. The collector reads them in its
+      // own time zone, which is the one the label beside them names.
+      if (fromBox.value !== "") { ask.from = fromBox.value; }
+      if (toBox.value !== "") { ask.to = toBox.value; }
+    } else {
+      // A preset puts its span in place of the boxes, and empties them so
+      // that a timeframe typed earlier is not left showing over an answer
+      // it played no part in. The answer writes back what it resolved to.
+      fromBox.value = "";
+      toBox.value = "";
+      if (span !== null) { ask.last = span; }
+    }
+    rows.textContent = "";
+    scroller.scrollTop = 0;
+    summaryBox.textContent = "";
+    summaryBox.removeAttribute("data-refused");
+    moreButton.hidden = true;
+    cursor = null;
+    post(ask, true);
+  }
+
+  // The next page of the last search: what it sent, with the cursor its
+  // last answer gave and no timeframe, since the cursor carries that.
+  function carryOn() {
+    if (busy || sent === null || cursor === null) { return; }
+    post({ src: sent.src, dst: sent.dst, port: sent.port, order: sent.order,
+           cursor: cursor }, false);
+  }
+
+  function post(ask, fresh) {
+    setBusy(true);
+    fetch(BASE + "/search", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(ask)
+    }).then(function (response) {
+      // Read as text and parsed here, because a refusal at the door in front
+      // of every route is plain text rather than json, and its words are
+      // still the collector's.
+      return response.text().then(function (text) {
+        var answer = null;
+        try { answer = JSON.parse(text); } catch (e) { answer = null; }
+        took(response.ok, answer, text, fresh);
+      });
+    }, function () {
+      refused(UNREACHED);
+    }).then(function () {
+      setBusy(false);
+    }, function (failure) {
+      setBusy(false);
+      throw failure;
+    });
+  }
+
+  // ---- answers ---------------------------------------------------------
+
+  // Said where the summary goes. A refused continue keeps its rows, its
+  // cursor and its button, so the reader can ask again; a refused new
+  // search had nothing to keep, having emptied the table when it was sent.
+  function refused(words) {
+    summaryBox.textContent = words;
+    summaryBox.setAttribute("data-refused", "1");
+  }
+
+  function took(ok, answer, text, fresh) {
+    // The head and the zone come with every answer, refusals included, so a
+    // page that opened into a refusal still has both.
+    if (answer && Array.isArray(answer.columns)
+        && (fresh || !columns.length)) {
+      buildHead(answer.columns);
+    }
+    if (answer && typeof answer.zone === "string") {
+      zoneBox.textContent = answer.zone;
+    }
+    if (!ok || !answer || typeof answer.error === "string") {
+      refused((answer && typeof answer.error === "string" && answer.error)
+              || text.trim() || UNREACHED);
+      return;
+    }
+    // Written back only when there is a time to write. A From of null is a
+    // search from the first stored flow, and an empty box already says so.
+    if (typeof answer.from === "string") { fromBox.value = answer.from; }
+    if (typeof answer.to === "string") { toBox.value = answer.to; }
+    if (answer.countries) { wantFlags(); }
+    // The whole answer goes on in one append. Up to five hundred flows and
+    // the day lines between them are built into a fragment first, so the
+    // table is laid out once for the answer rather than once for each row.
+    var built = document.createDocumentFragment();
+    (answer.rows || []).forEach(function (item) {
+      if (item && typeof item.day === "string") {
+        built.appendChild(dayRow(item.day));
+      } else if (item) {
+        flowRows(item).forEach(function (tr) { built.appendChild(tr); });
+      }
+    });
+    rows.appendChild(built);
+    summaryBox.textContent = typeof answer.summary === "string"
+      ? answer.summary : "";
+    summaryBox.removeAttribute("data-refused");
+    cursor = answer.cursor || null;
+    if (typeof answer.button === "string" && cursor !== null) {
+      moreButton.textContent = answer.button;
+      moreButton.hidden = false;
+    } else {
+      moreButton.hidden = true;
+    }
+    // The credit the country database's licence asks for, wherever its
+    // flags are shown. Replaced rather than added to, so that a page that
+    // has been continued ten times still carries it once.
+    statusBar.textContent = "";
+    if (answer.credit && answer.credit.text && answer.credit.url) {
+      statusBar.appendChild(creditLink(answer.credit));
+    }
+    statusBar.hidden = !statusBar.firstChild;
+  }
+
+  // ---- wiring ----------------------------------------------------------
+
+  goButton.addEventListener("click", function () { search(undefined); });
+  presets.forEach(function (preset) {
+    preset[0].addEventListener("click", function () { search(preset[1]); });
+  });
+  moreButton.addEventListener("click", carryOn);
+  // Enter in any box searches, which is what a form would do. There is no
+  // form, because the content security policy forbids a form an action and
+  // the browser's own check of the port's pattern would stop the search
+  // before the collector could say what was wrong with it.
+  document.getElementById("ask").addEventListener("keydown", function (event) {
+    if (event.key === "Enter" && event.target.tagName === "INPUT") {
+      event.preventDefault();
+      search(undefined);
+    }
+  });
+
+  // Opened on the last hour, so that the page shows something at once and
+  // the boxes show the reader what a timeframe looks like.
+  search(3600);
+})();
+</script>
+</body>
+</html>

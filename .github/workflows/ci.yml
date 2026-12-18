@@ -138,6 +138,12 @@ jobs:
           assert (here / "web-shared.css").exists(), "web-shared.css missing"
           assert (here / "web-shared.js").exists(), "web-shared.js missing"
           assert "<title>nettail</title>" in web.load_page(), "the page did not load"
+          # And the search page, which is loaded at startup beside the live
+          # one, so a wheel without it stops every collector started with
+          # --web, store or no store.
+          assert (here / "search.html").exists(), "search.html missing"
+          assert "<title>nettail search</title>" in web.load_page(
+              web.SEARCH_PAGE_FILE), "the search page did not load"
           # And the font the page asks for, with the licence that has to
           # travel beside it. Left out, the browser view quietly loses its
           # flags on any machine whose own fonts have none.

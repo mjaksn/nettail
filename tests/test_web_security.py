@@ -12,10 +12,12 @@ that actually arise.
 import argparse
 import io
 import json
+import os
 import queue
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -1043,6 +1045,52 @@ try:
         quiet_bus.unsubscribe(watching)
     finally:
         quiet.stop(timeout=1.0)
+
+    # -- the search page and its route ------------------------------------
+    #
+    # Behind the same door as everything else, and refused at it exactly as
+    # the other routes are. Each refusal is set beside a request that is let
+    # in, since on a collector with no store the route is a 404 whatever the
+    # token says and the refusal would prove nothing. The let-in post is a
+    # search the route refuses for its port, which is answered before the
+    # store is opened, so the path below names a file that is never made.
+    store_dir = tempfile.mkdtemp(prefix="nettail-web-security-")
+    finder = WebInterface(Feed(), queue.Queue(), set(), bind="127.0.0.1",
+                          port=0, searches=queue.Queue(maxsize=1),
+                          store_path=os.path.join(store_dir, "flows.sqlite3"))
+    finder.start()
+    finder_host = "127.0.0.1:%d" % finder.port
+    finder_url = "http://%s/t/%s/search" % (finder_host, finder.token)
+    stale_url = "http://%s/t/%s/search" % (finder_host, "x" * len(finder.token))
+    refused_port = json.dumps({"port": -1}).encode("utf-8")
+    try:
+        check("the search page is served to a correct request",
+              fetch(finder_url, host_header=finder_host) == 200)
+        check("and a search reaches its route",
+              fetch(finder_url, host_header=finder_host, method="POST",
+                    body=refused_port) == 400)
+        for method, body in (("GET", None), ("POST", refused_port)):
+            for name, url, header, origin, want in (
+                ("a stale token", stale_url, finder_host, None, 404),
+                ("a forged Host", finder_url, "evil.example.com", None, 404),
+                ("another port", finder_url, "127.0.0.1:1", None, 404),
+                ("a foreign origin", finder_url, finder_host,
+                 "http://evil.example.com", 403),
+            ):
+                if origin is not None and method == "GET":
+                    # A page is fetched by navigation and carries no origin
+                    # worth judging, as the live page's GET does not.
+                    continue
+                got = fetch(url, host_header=header, method=method, body=body,
+                            origin=origin)
+                check("%s search is refused for %s" % (method, name),
+                      got == want, "got %r, wanted %r" % (got, want))
+        check("and nothing refused reached the receive loop",
+              finder.searches.empty())
+        check("nor made the store it names",
+              not os.path.exists(os.path.join(store_dir, "flows.sqlite3")))
+    finally:
+        finder.stop(timeout=1.0)
 
     # -- open to any name -------------------------------------------------
     #

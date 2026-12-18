@@ -140,6 +140,13 @@ header {
    left looking like any other input. */
 #filter[data-on="1"] { border-color: var(--accent); }
 
+/* the way to the search page, which opens in a tab of its own so that this
+   one goes on following the flows. No display of its own, so that `hidden`
+   still hides it. */
+
+#searchLink { color: var(--ink-2); text-decoration: none; white-space: nowrap; }
+#searchLink:hover { color: var(--accent); text-decoration: underline; }
+
 /* the follow toggle */
 
 .follow {
@@ -312,6 +319,7 @@ tbody tr.prose[data-kind="gap"] td { border-left-color: var(--bad); color: var(-
          autocomplete="off" aria-label="Filter new flows"
          title="Show only new flows where an address, port, service or hostname is exactly this, in any case. Enter applies it; rows already shown stay.">
   <span class="spacer"></span>
+  <a id="searchLink" hidden>Search</a>
   <label class="follow" id="followBox" hidden
          title="Whether new flows pull the view down. The down arrow toggles it.">
     <input type="checkbox" id="follow" checked>
@@ -367,6 +375,7 @@ tbody tr.prose[data-kind="gap"] td { border-left-color: var(--bad); color: var(-
   var whereBox = document.getElementById("where");
   var scroller = document.getElementById("scroll");
   var drawerToggle = document.getElementById("drawerToggle");
+  var searchLink = document.getElementById("searchLink");
 
   var columns = [];
   var trimmed = 0;
@@ -1848,6 +1857,15 @@ tbody tr.prose[data-kind="gap"] td { border-left-color: var(--bad); color: var(-
     }
     buildKeys(hello.keys || []);
     pressable = hello.pressable || [];
+    // The search page, offered only by a collector with a store to search.
+    // Taken here with the rest of how the process was started, so that a
+    // restart without a store takes the link away again.
+    searchLink.hidden = !hello.search;
+    if (hello.search) {
+      searchLink.setAttribute("href", BASE + "/search");
+      searchLink.setAttribute("target", "_blank");
+      searchLink.setAttribute("rel", "noopener");
+    }
   }
 
   // How many failures in a row before the state line stops saying

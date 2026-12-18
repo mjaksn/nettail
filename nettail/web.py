@@ -58,16 +58,17 @@ are not optional.
 - **An `Origin` check on every route a browser posts to**, refusing a request
   that names an origin other than this one. The one from `--web-url` is the
   only origin it takes that may say https, and only exactly as given.
-- **Nine routes and no tenth.** The page, the stream, the flags font, the
+- **Ten routes and no eleventh.** The page, the stream, the flags font, the
   control route, the one that answers a question about a flow, the one that
   sets a tab's filter, the one that looks back through stored flows for a
-  tab scrolling up, the one that searches them, and `ping`, which answers
-  with a status and nothing else so that a page whose stream was refused can
-  tell a collector restarting from one that no longer knows its token. No
-  directory listing, no file handler, nothing that turns part of a request
-  into a path on disk. The page and the font are read once at startup and
-  live in memory. The one path a search opens is the flow store's, which the
-  collector was started with and no request can name.
+  tab scrolling up, the search page and the one it searches them with, and
+  `ping`, which answers with a status and nothing else so that a page whose
+  stream was refused can tell a collector restarting from one that no
+  longer knows its token. No directory listing, no file handler, nothing
+  that turns part of a request into a path on disk. The two pages and the
+  font are read once at startup and live in memory. The one path a search
+  opens is the flow store's, which the collector was started with and no
+  request can name.
 - **A cap on connected browsers.** Each stream holds a thread for as long as
   the tab is open, so the count is bounded rather than left to whoever is
   opening tabs. That cap covers the stream only, which is why there is also
@@ -260,6 +261,12 @@ WEB_ENDPOINT_WIDTH = 96
 
 PAGE_FILE = "web.html"
 
+# The second page, which searches the stored flows. Served only where there is
+# a store to search, and loaded at startup whether or not there is one, so
+# that a wheel built without it stops every run with --web rather than only
+# the runs somebody happens to search from.
+SEARCH_PAGE_FILE = "search.html"
+
 # What every page shares, kept once and spliced into each when it is loaded.
 # The live page and the search page draw rows with the same colour converter,
 # the same base style and the same flags font, and two copies of those would
@@ -305,7 +312,7 @@ FONT_CACHE = "public, max-age=31536000, immutable"
 _INLINE = re.compile(r"<(script|style)\b[^>]*>(.*?)</\1>", re.S | re.I)
 
 
-def splice(page, style, script):
+def splice(page, style, script, name="the page"):
     """`page` with the shared style and script put where its markers are.
 
     Each marker has to be there exactly once. A missing one is a page served
@@ -314,12 +321,13 @@ def splice(page, style, script):
     startup, where somebody will see it. The markers are counted in the page
     before anything goes in, and replaced in one pass with a function, so that
     neither what the shared files contain nor the backslashes all through the
-    converter's pattern are ever read as anything but text.
+    converter's pattern are ever read as anything but text. `name` is what
+    the refusal calls the page, since there is more than one to be wrong.
     """
     for mark in (SHARED_STYLE_MARK, SHARED_SCRIPT_MARK):
         if page.count(mark) != 1:
-            raise ValueError("the page holds %s %d times rather than once"
-                             % (mark, page.count(mark)))
+            raise ValueError("%s holds %s %d times rather than once"
+                             % (name, mark, page.count(mark)))
     shared = {SHARED_STYLE_MARK: style, SHARED_SCRIPT_MARK: script}
     return _MARKS.sub(lambda match: shared[match.group(0)], page)
 
@@ -340,7 +348,7 @@ def load_page(name=PAGE_FILE):
     is a packaging mistake and looks like nothing else.
     """
     return splice(_packaged(name), _packaged(SHARED_STYLE_FILE),
-                  _packaged(SHARED_SCRIPT_FILE))
+                  _packaged(SHARED_SCRIPT_FILE), name=name)
 
 
 def load_font():
@@ -1135,14 +1143,13 @@ def _frame(event, payload):
 
 
 class _Handler(BaseHTTPRequestHandler):
-    """Nine routes and nothing else.
+    """Ten routes and nothing else.
 
     The page, the stream, the flags font, one key press, one question about a
-    flow, one tab's filter, one ask for older stored flows, one search of
-    them, and a ping that says whether this collector would take a stream.
-    Matched exactly
-    rather than by prefix, so a path this does not name is a 404 and never a
-    file on disk.
+    flow, one tab's filter, one ask for older stored flows, the search page,
+    one search of the stored flows, and a ping that says whether this
+    collector would take a stream. Matched exactly rather than by prefix, so
+    a path this does not name is a 404 and never a file on disk.
     """
 
     # Named so that a response says as little about what is running as it can.
@@ -1269,22 +1276,30 @@ class _Handler(BaseHTTPRequestHandler):
         if route is None:
             return
         if route == "":
-            self._page()
+            self._page(self.site.page, self.site.policy)
         elif route == "events":
             self._stream()
         elif route == "ping":
             self._ping()
         elif route == FONT_FILE:
             self._font()
+        elif route == "search":
+            # In the words the search route uses, since a page that could
+            # search nothing would be a page of refusals.
+            if not self.site.search_enabled:
+                self._refuse(404, "this collector keeps no flow history")
+                return
+            self._page(self.site.search_page, self.site.search_policy)
         else:
             self._refuse(404, "not found")
 
-    def _page(self):
-        body = self.site.page.encode("utf-8")
+    def _page(self, page, policy):
+        """A page with its own policy, and the same headers whichever it is."""
+        body = page.encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Content-Security-Policy", self.site.policy)
+        self.send_header("Content-Security-Policy", policy)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Cache-Control", "no-store")
@@ -2020,6 +2035,11 @@ class WebInterface:
         self.page = load_page()
         self.font = load_font()
         self.policy = content_policy(self.page)
+        # Each page has a policy of its own, because each names the hashes of
+        # its own inline blocks and a policy naming both would let either
+        # page run the other's script.
+        self.search_page = load_page(SEARCH_PAGE_FILE)
+        self.search_policy = content_policy(self.search_page)
         self.watching = set()
         # Every thread answering a connection, streams included, so that
         # `stop` can wait for the requests still in flight when it is called.

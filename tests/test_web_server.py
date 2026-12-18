@@ -131,6 +131,23 @@ for why, broken in (
         refused = True
     check("a page with %s is refused" % why, refused)
 
+# There are two pages now, and a refusal that does not say which is a
+# startup error somebody has to go looking for. The page is swapped for one
+# with no markers in it by name, so what is pinned is load_page's message
+# rather than the contents of any real page.
+_real_packaged = web._packaged
+web._packaged = lambda name: ("<style></style><script></script>"
+                              if name == "unmarked.html" else _real_packaged(name))
+try:
+    web.load_page("unmarked.html")
+    said = ""
+except ValueError as exc:
+    said = str(exc)
+finally:
+    web._packaged = _real_packaged
+check("a page refused at load is named in the refusal",
+      "unmarked.html" in said, repr(said))
+
 bus = Feed()
 asks = queue.Queue(maxsize=ASK_QUEUE_MAX)
 lookups = queue.Queue(maxsize=LOOKUP_QUEUE_MAX)
@@ -201,6 +218,49 @@ def post_json(route, payload, to=None, origin=None):
         return code, json.loads(raw.decode("utf-8"))
     except ValueError:
         return code, None
+
+
+def get_raw(target, route):
+    """GET a route from `target` and give back the code, the headers and body.
+
+    A refusal is a code like any other here, so that a page that is not
+    served yet fails the checks that read it rather than the whole suite.
+    """
+    there = "127.0.0.1:%d" % target.port
+    request = urllib.request.Request(
+        "http://%s/t/%s/%s" % (there, target.token, route),
+        headers={"Host": there})
+    try:
+        with urllib.request.urlopen(request, timeout=TIMEOUT) as answer:
+            return answer.status, answer.headers, answer.read()
+    except urllib.error.HTTPError as exc:
+        with exc:
+            return exc.code, exc.headers, exc.read()
+
+
+def markers_in_place(name):
+    """Whether a page on disk puts each shared file where it can only mean one
+    thing: the style inside its style, the script inside its script and after
+    the BASE the script reads.
+
+    The splice counts the markers and nothing more, so two swapped round
+    would put the converter in the stylesheet and the colours in the script,
+    and the page would load and draw nothing, with no error anywhere.
+    """
+    package = os.path.dirname(os.path.abspath(web.__file__))
+    try:
+        with open(os.path.join(package, name), encoding="utf-8") as handle:
+            text = handle.read()
+    except OSError:
+        return False
+    style = re.search(r"<style\b[^>]*>(.*?)</style>", text, re.S)
+    script = re.search(r"<script\b[^>]*>(.*?)</script>", text, re.S)
+    if style is None or script is None:
+        return False
+    inside = script.group(1)
+    return (STYLE_MARK in style.group(1) and SCRIPT_MARK not in style.group(1)
+            and SCRIPT_MARK in inside and STYLE_MARK not in inside
+            and -1 < inside.find("var BASE =") < inside.find(SCRIPT_MARK))
 
 
 check("starting reports a url", url.startswith("http://127.0.0.1:"))
@@ -398,6 +458,18 @@ try:
           re.search(r"\bvar\s+BASE\b|\bBASE\s*=[^=]", shared_script) is None)
     check("which defines it before the shared script uses it",
           -1 < body.find("var BASE =") < body.find("function wantFlags("))
+    check("the live page puts each marker inside the block it belongs in",
+          markers_in_place(web.PAGE_FILE))
+
+    # The way to the search page, shown only when the greeting says there is
+    # a store to search. Asked of the greeting rather than assumed, so a tab
+    # kept open across a restart without a store loses the link with it.
+    check("the live page has a link to the search page",
+          re.search(r'<a[^>]*id="searchLink"[^>]*\shidden', body) is not None)
+    check("and shows it on what the greeting says",
+          "hello.search" in body)
+    check("addressed through BASE like everything else",
+          re.search(r'BASE\s*\+\s*"/search"', body) is not None)
     # Every colour the style reads is a variable some rule in it sets, which
     # is what a variable that moved one way and a reader that stayed would
     # break, and a browser would fall back to the initial value in silence.
@@ -1340,6 +1412,10 @@ try:
     check("a collector with no store refuses a search",
           code == 404 and b"this collector keeps no flow history" in raw,
           "%r %r" % (code, raw))
+    code, _headers, raw = get_raw(site, "search")
+    check("and does not serve the search page, in the same words",
+          code == 404 and b"this collector keeps no flow history" in raw,
+          "%r %r" % (code, raw))
     plain_stream = open_stream(site)
     try:
         frames = read_frames(plain_stream, 1)
@@ -1415,6 +1491,76 @@ try:
                   Feed(), queue.Queue(), set(), searches=drained).search_enabled
               and not WebInterface(Feed(), queue.Queue(), set(),
                                    store_path=search_path).search_enabled)
+
+        # -- the search page ----------------------------------------------
+        #
+        # Served beside the live page and held to the same rules: nothing
+        # off the wire becomes markup, the policy names exactly what is
+        # inline, and the page decides nothing the collector decides. It
+        # posts what the reader typed and draws what comes back, so a column
+        # name, a sentence or a sum over times written into it is a second
+        # copy of something the collector already says.
+        code, headers, raw = get_raw(searching, "search")
+        sought = raw.decode("utf-8")
+        check("the search page is served", code == 200, "%r %r" % (code, raw[:80]))
+        check("as html", str(headers.get("Content-Type")).startswith("text/html"))
+        policy = str(headers.get("Content-Security-Policy"))
+        check("with a policy that forbids everything by default",
+              "default-src 'none'" in policy, policy)
+        check("not kept", headers.get("Cache-Control") == "no-store")
+        check("and sending no referrer",
+              headers.get("Referrer-Policy") == "no-referrer")
+        for hole in (r"innerHTML\s*=", r"outerHTML\s*=", r"insertAdjacentHTML",
+                     r"document\.write", r"\.srcdoc", r"eval\("):
+            check("the search page never builds markup: %s" % hole,
+                  re.search(hole, sought) is None)
+        check("nor a selector out of what it was given",
+              re.search(r"querySelector(All)?\s*\([^)]*\+", sought) is None)
+        check("the search page has the converter exactly once",
+              sought.count("function ansi(") == 1,
+              str(sought.count("function ansi(")))
+        check("and is the page load_page assembles",
+              code == 200 and web.load_page(web.SEARCH_PAGE_FILE) == sought)
+        check("the search page puts each marker inside the block it belongs in",
+              markers_in_place("search.html"))
+        check("and defines BASE before the shared script uses it",
+              -1 < sought.find("var BASE =") < sought.find("function wantFlags("))
+        check("and takes the search off the end of its own address",
+              re.search(r"var BASE = location\.pathname[^;]*/search", sought)
+              is not None)
+        check("and posts to the route beside it",
+              re.search(r'BASE\s*\+\s*"/search"', sought) is not None)
+        blocks = re.findall(rb"<(script|style)\b[^>]*>(.*?)</\1>", raw,
+                            re.S | re.I)
+        check("the search page has its style and its script inline",
+              sorted(tag.lower() for tag, _ in blocks) == [b"script", b"style"],
+              repr([tag for tag, _ in blocks]))
+        for tag, inline in blocks:
+            token = "'sha256-%s'" % base64.b64encode(
+                hashlib.sha256(inline).digest()).decode("ascii")
+            check("its policy names the served %s by its hash" % tag.decode(),
+                  "%s-src %s" % (tag.decode().lower(), token) in policy, policy)
+        check("and names nothing else",
+              policy.count("'sha256-") == len(blocks), policy)
+        # The arrow's column has no name, and an empty string is not one.
+        quoted = [name for name, _w, _a, _g in display.COLUMNS
+                  if name and ('"%s"' % name in sought
+                               or "'%s'" % name in sought)]
+        check("the search page names no column", code == 200 and not quoted,
+              repr(quoted))
+        sums = [what for what in ("new Date", "Date.now", "getTimezoneOffset",
+                                  "toISOString") if what in sought]
+        check("and does no time arithmetic", code == 200 and not sums,
+              repr(sums))
+        unread = [name for name in ("columns", "rows", "summary", "button",
+                                    "cursor", "zone", "credit", "countries")
+                  if re.search(r"\.%s\b" % name, sought) is None]
+        check("and reads every part of an answer", not unread, repr(unread))
+        written = [words for words in ("That is every match", "Keep searching",
+                                       "Older", "Newer", "No flows match",
+                                       "collector time") if words in sought]
+        check("and writes none of the collector's sentences",
+              code == 200 and not written, repr(written))
 
         code, headers, raw = post_raw(searching, "search", {})
         deadline = time.time() + TIMEOUT
