@@ -18,6 +18,7 @@ import struct
 import sys
 import tempfile
 import time
+from datetime import datetime
 
 from harness import FakeTTY, check, finish, plain
 
@@ -31,6 +32,7 @@ from nettail.keys import (
     web_buttons,
     web_keys,
 )
+from nettail.store import FlowStore
 from nettail.web import in_container, url_endpoint, web_url_arg
 
 V5_HDR = struct.Struct("!HHIIIIBBH")
@@ -814,6 +816,39 @@ check("a filtered scroll up is sent only the older rows the term matches",
 check("with the cursor at the oldest row read rather than the oldest kept",
       older and older[0]["before"] == 1 and older[0]["more"] is False,
       repr(older))
+
+# A stored row is drawn from the time stored with it. The export time is not
+# that: it is when the datagram left the exporter, and a flow's own time sits
+# before it. A row fetched from the store used to show the export time, so
+# scroll-back showed a different clock than the live row had. The store here is
+# seeded by hand with one record three days old, which a run keeps because the
+# retention window is longer, and the scroll up before row 2 reads only it.
+T = time.time() - 3 * 86400
+OLD_V5 = {"_received": T, "_timestamp": T - 45.0, "_exporter": "192.0.2.254",
+          "_version": 5, "_export_time": int(T), "_uptime": 46000,
+          "first_switched": 1000, "last_switched": 2000,
+          "src_addr": "192.0.2.7", "dst_addr": "198.51.100.9",
+          "src_port": 51000, "dst_port": 443, "proto": 6,
+          "octets": 1500, "packets": 12}
+own_store = os.path.join(tempfile.mkdtemp(prefix="nettail-history-"),
+                         "flows.sqlite3")
+seed = FlowStore(own_store, 14)
+seed.write(OLD_V5)
+seed.close()
+result = run([], [v5_packet(n) for n in (0, 2, 4, 6)], gap=(2, 4), settle=0.6,
+             argv=["--flow-store", own_store], restore_after=lambda seen: 3,
+             history_before=2)
+older = [p for k, p in result["events"] if k == "history"]
+first = older[0]["flows"][0]["cells"][0] if older and older[0]["flows"] else ""
+check("the scroll up reached the seeded row", len(older) == 1
+      and [f["record"]["_ingest_id"] for f in older[0]["flows"]] == [1],
+      repr(older))
+check("a stored row shows the time stored with it",
+      plain(first).startswith(
+          datetime.fromtimestamp(T - 45).strftime("%H:%M:%S")), repr(first))
+check("and not the time its datagram was exported",
+      not plain(first).startswith(
+          datetime.fromtimestamp(T).strftime("%H:%M:%S")), repr(first))
 
 # The figure has to be flows *shown*, not flows decoded. Under --external-only
 # the two differ by a lot, and a count of everything decoded would tell a

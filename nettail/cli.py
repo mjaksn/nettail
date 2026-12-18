@@ -2695,7 +2695,7 @@ def main():
             },
         }
 
-    def web_flow(rec, hdr, record=None, n=None):
+    def web_flow(rec, hdr, record=None, n=None, when=None):
         """A flow as a browser needs it: the cells to draw, and the record.
 
         The cells come from the same function the terminal row comes from,
@@ -2718,6 +2718,8 @@ def main():
         endpoint and pair statistics are keyed by address and outlive any one
         flow.
 
+        `when` is the time a stored row prints, passed on to `row_cells`.
+
         Only builds. `publish_flow` below sends it and keeps the record.
         """
         if n is None:
@@ -2728,7 +2730,8 @@ def main():
         return {
             "cells": [for_web(unpad(painted)) for _plain, painted
                       in row_cells(rec, hdr, args, resolver, scale,
-                                   endpoint_width=WEB_ENDPOINT_WIDTH)],
+                                   endpoint_width=WEB_ENDPOINT_WIDTH,
+                                   when=when)],
             # What the p and v keys write under the row. Finished and
             # painted by the same function the terminal prints, so that the
             # two views cannot come to disagree about what a hardware address
@@ -2761,7 +2764,8 @@ def main():
             "sequence": record.get("_sequence"),
             "domain": record.get("_domain"),
         }
-        return web_flow(record, hdr, record=record, n=number)
+        return web_flow(record, hdr, record=record, n=number,
+                        when=record.get("_timestamp"))
 
 
     def publish_flow(rec, hdr, record=None):

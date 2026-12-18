@@ -246,7 +246,30 @@ def flow_macs(rec):
     return src, dst
 
 
-def row_cells(rec, hdr, args, resolver, scale, endpoint_width=None):
+class StoredNames:
+    """Hostnames for one stored flow, answered from the record itself.
+
+    A search draws rows from a store that may be days old, and what a resolver
+    says now is not what the live row said then. The record keeps the names
+    that were drawn, as `src_host` and `dst_host`, so this answers those and
+    stands where `row_cells` expects a resolver. It never asks one: an address
+    the flow did not have, and a record from before names were kept, answer
+    None and the row draws the address alone.
+    """
+
+    def __init__(self, record):
+        src, dst = flow_endpoints(record)
+        self.names = {}
+        if src and record.get("src_host"):
+            self.names[src] = record["src_host"]
+        if dst and record.get("dst_host") and dst not in self.names:
+            self.names[dst] = record["dst_host"]
+
+    def lookup(self, addr):
+        return self.names.get(addr)
+
+
+def row_cells(rec, hdr, args, resolver, scale, endpoint_width=None, when=None):
     """One flow as its cells, each of them plain and painted.
 
     The plain half is the text a reader sees, padded to its column's width. The
@@ -268,6 +291,13 @@ def row_cells(rec, hdr, args, resolver, scale, endpoint_width=None):
     name arrives trimmed with an ellipsis. A browser has no such limit and
     should not inherit the trim, so it asks for more room and lays the result
     out itself.
+
+    `when` is a unix time to print in the TIME cell, for a row read back out
+    of the store. The export time a header carries is when the datagram left
+    the exporter, and a flow's own time sits before it, so a stored row drawn
+    from its header alone would show a different clock than the live row did.
+    The store keeps the time the live row showed and the caller hands it over.
+    None keeps `flow_timestamp`, which is what a live row asks.
     """
     width = ENDPOINT_WIDTH if endpoint_width is None else endpoint_width
     proto = rec.get("proto")
@@ -277,7 +307,7 @@ def row_cells(rec, hdr, args, resolver, scale, endpoint_width=None):
     sport = rec.get("src_port")
     dport = rec.get("dst_port")
 
-    ts = flow_timestamp(rec, hdr)
+    ts = flow_timestamp(rec, hdr) if when is None else when
     tstr = datetime.fromtimestamp(ts).strftime("%H:%M:%S.%f")[:-3]
 
     pkts = rec.get("packets", rec.get("packets_total"))

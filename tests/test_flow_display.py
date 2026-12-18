@@ -6,6 +6,7 @@ rendering one and reading the result rather than through the receive loop.
 import argparse
 import io
 import sys
+from datetime import datetime
 
 from harness import check, finish, plain
 from netflume import tcp_flags_str
@@ -16,8 +17,10 @@ from nettail.display import (
     ENDPOINT_WIDTH,
     FLAGS_WIDTH,
     HEADER_LINE,
+    StoredNames,
     flow_macs,
     render,
+    row_cells,
     way,
 )
 
@@ -169,5 +172,30 @@ check("and it is a width, not a zero standing in for one", FLAGS_WIDTH > 0,
 # width above is what the column is sized to and not what every cell holds.
 check("an exporter that sent no flags at all says nothing",
       tcp_flags_str(None) == "", repr(tcp_flags_str(None)))
+
+# --- a stored row keeps its own time and its own names ----------------------
+OLD = 1755780000 - 3 * 86400          # three days before HDR's export time
+v9 = flow(first_switched=1000, last_switched=2000)
+old_hdr = {"exporter": "192.0.2.254", "unix_secs": OLD, "sys_uptime": 46000}
+stored_args = argparse.Namespace(verbose=False, json=False, named_hosts=False,
+                                 show_macs=False)
+stamp = datetime.fromtimestamp(OLD - 45).strftime("%H:%M:%S")
+cells = row_cells(v9, old_hdr, stored_args, None, main.SizeScale(),
+                  when=OLD - 45.0)
+check("a stored row prints the time it was given",
+      cells[0][0].startswith(stamp), cells[0][0])
+cells = row_cells(v9, old_hdr, stored_args, None, main.SizeScale())
+check("and without one falls back, as a live row does",
+      cells[0][0].strip() != "", cells[0][0])
+
+names = StoredNames({"src_addr": "192.0.2.7", "dst_addr": "198.51.100.9",
+                     "src_host": "laptop"})
+check("a stored name is answered for its own address",
+      names.lookup("192.0.2.7") == "laptop")
+check("no name where none was stored", names.lookup("198.51.100.9") is None)
+check("and none for an address the flow never had",
+      names.lookup("203.0.113.1") is None)
+check("a record from before names were kept draws without one",
+      StoredNames({"src_addr": "192.0.2.7"}).lookup("192.0.2.7") is None)
 
 finish("flow display")
