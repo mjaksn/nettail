@@ -240,9 +240,18 @@ check("a malformed time is refused",
 check("a malformed To is refused",
       refused(None, "yesterday", None, NOW)
       == "a time is written YYYY-MM-DDTHH:MM")
-check("a year no clock holds is refused as a malformed time",
-      refused("0001-01-01T00:00", None, None, NOW)
-      == "a time is written YYYY-MM-DDTHH:MM")
+for edge in ("0001-01-01T00:00", "1970-12-31T23:59", "3000-01-01T00:00"):
+    check("%s is refused as a From" % edge,
+          refused(edge, None, None, NOW)
+          == "a time is written YYYY-MM-DDTHH:MM")
+    check("%s is refused as a To" % edge,
+          refused(None, edge, None, NOW)
+          == "a time is written YYYY-MM-DDTHH:MM")
+for edge in ("1971-01-01T00:00", "2999-12-31T23:59"):
+    check("%s is accepted as a From" % edge,
+          refused(edge, None, None, NOW) is None)
+    check("%s is accepted as a To" % edge,
+          refused(None, edge, None, NOW) is None)
 check("a span with a From is refused",
       refused("2026-12-18T11:00", None, 60, NOW)
       == "a span and a From or To cannot both be given")

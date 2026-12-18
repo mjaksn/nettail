@@ -187,6 +187,16 @@ WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday",
             "Saturday", "Sunday")
 
 
+# The years a time box may name. Windows cannot convert a local time before
+# 1970, or one near the epoch in some zones, and its clock ends in the year
+# 3000, while Linux converts both without complaint. A range inside both is the
+# one that reads the same on every platform this runs on, and it is checked
+# before the conversion so that the refusal never depends on what the platform
+# raises. The handler below stays as the backstop for anything that slips by.
+FIRST_YEAR = 1971
+LAST_YEAR = 2999
+
+
 def _local_time(text):
     """Seconds since the epoch for a `YYYY-MM-DDTHH:MM` read as local time.
 
@@ -199,7 +209,10 @@ def _local_time(text):
     if not isinstance(text, str) or not TIME_SHAPE.fullmatch(text):
         raise ValueError("a time is written YYYY-MM-DDTHH:MM")
     try:
-        return datetime.datetime.fromisoformat(text).timestamp()
+        parsed = datetime.datetime.fromisoformat(text)
+        if not FIRST_YEAR <= parsed.year <= LAST_YEAR:
+            raise ValueError(text)
+        return parsed.timestamp()
     except (ValueError, OverflowError, OSError):
         raise ValueError("a time is written YYYY-MM-DDTHH:MM") from None
 
