@@ -197,11 +197,18 @@ SEARCH_QUEUE_MAX = 2
 # `sqlite3.Error` and would escape the handler.
 INGEST_ID_MAX = 2 ** 63 - 1
 
-# The latest arrival time a cursor may name: 1 January 3000 UTC. Converting a
-# time to the local clock raises inside `datetime` on Windows past about
-# then, and before 1970, so a cursor's times are held to a range every
+# The latest time a cursor may name: 2 January 3000 UTC. Converting a time to
+# the local clock raises inside `datetime` on Windows a little past the year
+# 3000, and before 1970, so a cursor's times are held to a range every
 # platform converts, and checked before anything converts them.
-CURSOR_TIME_MAX = 32503680000
+#
+# A day past the year rather than the year's end, because the bound a first
+# page resolved comes back in its cursor, and a To box is read in local time.
+# Its last minute, 2999-12-31T23:59, is after 1 January 3000 UTC anywhere west
+# of UTC, by up to twelve hours, which is 32503723140 at the most. Held to the
+# year's end, the first page took it and its continue was refused. A day on
+# is clear of every zone and still well inside what Windows converts.
+CURSOR_TIME_MAX = 32503766400
 
 # The words a search is answered with when it cannot be. The page shows them
 # as they are and writes none of its own.

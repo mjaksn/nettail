@@ -22,7 +22,7 @@ import urllib.request
 
 from harness import check, finish
 
-from nettail import display, store, web
+from nettail import display, search, store, web
 from nettail.feed import Feed
 from nettail.web import (
     ASK_QUEUE_MAX,
@@ -1342,6 +1342,19 @@ try:
               repr((answer, asked)))
         check("carrying on its count and its day",
               asked.shown == 7 and asked.day == "2026-12-17", repr(asked))
+
+        # The last minute a To box takes is local time, so west of UTC it is
+        # after the year 3000 has begun there. A first page searched up to it
+        # hands back a cursor carrying that bound, and the continue has to be
+        # taken, in whatever zone the suite happens to run.
+        latest = search.timeframe(None, "2999-12-31T23:59", None, time.time())[1]
+        check("the latest To a box takes is a bound a cursor may carry",
+              latest <= web.CURSOR_TIME_MAX,
+              "%r > %r" % (latest, web.CURSOR_TIME_MAX))
+        code, answer = post_json("search", {"cursor": {
+            "at": [1004, 5], "shown": 1, "day": None, "lo": 0, "hi": latest}})
+        check("and the continue of a search up to it is taken",
+              code == 200 and answer["rows"] == [4], "%r %r" % (code, answer))
 
         # A span longer than the clock has run reaches back past 1970, and
         # is the whole history rather than a time nothing can write down.
