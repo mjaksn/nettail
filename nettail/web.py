@@ -977,9 +977,10 @@ def _whole(value):
 
 
 # One search as the request thread validated it: the query the walk runs, the
-# position to carry on after, and what the receive thread needs to count on
-# and to write the timeframe back, which is how many rows were shown before,
-# the day of the last of them, and the two bounds as the boxes write them.
+# position to carry on after, what the receive thread needs to count on, which
+# is how many rows were shown before and the day of the last of them, and the
+# timeframe to write back into the boxes: the From it resolved to, and the To
+# only when one was typed.
 SearchAsk = namedtuple("SearchAsk", "query after shown day from_text to_text")
 
 SEARCH_FIELDS = frozenset(("src", "dst", "port", "from", "to", "last", "order",
@@ -1071,7 +1072,8 @@ def search_request(payload, now):
     to go into the answer's cursor through the receive thread. With one the
     bounds are the cursor's and a From, a To or a span beside it is refused:
     a continue runs over the bounds its first page resolved, so that a "last
-    hour" does not slide between pages.
+    hour" does not slide between pages. The To written back for the boxes is
+    None unless this request typed one, whatever bound the search ran to.
     """
     if not isinstance(payload, dict) or set(payload) - SEARCH_FIELDS:
         raise ValueError(NOT_A_SEARCH)
@@ -1107,7 +1109,13 @@ def search_request(payload, now):
         after, shown, day = None, 0, None
     try:
         from_text = None if lo == 0.0 else search.box_text(lo)
-        to_text = search.box_text(hi)
+        # Only a To that was typed goes back into its box. An empty To is
+        # now, so leaving it empty is the truth, and the page opens on a
+        # preset: a To written back from that answer filled the box from
+        # the first second, and every later search from the boxes stopped
+        # at the minute the page opened. A continue posts no To, so it
+        # writes none back either.
+        to_text = None if to is None else search.box_text(hi)
     except (OverflowError, OSError, ValueError):
         # Every bound has been held to a range the platform converts by now,
         # so this is the backstop for one that slipped by, which is answered

@@ -1353,9 +1353,11 @@ offset is. A From is the start of the minute it names and a To runs to the end
 of the minute it names, so the same minute in both boxes is that one minute,
 and a To of the current minute takes in the flows still arriving in it. An
 empty From is the first stored flow and an empty To is now. **last hour**,
-**last day** and **everything** fill the timeframe in for you, and every answer
-writes the timeframe it searched back into the boxes. The page opens on the
-last hour.
+**last day** and **everything** fill the timeframe in for you: a new search
+writes the From it searched from back into its box, and writes a To back only
+when you typed one, so a To left empty stays empty and goes on meaning now.
+The page opens on the last hour, and a search from the boxes later still runs
+up to the moment it is made.
 
 **A row can sit just outside its timeframe.** The timeframe is matched on when
 a flow arrived at the collector. The TIME a row shows is when the flow started,

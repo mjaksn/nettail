@@ -319,7 +319,8 @@ footer[hidden] { display: none; }
     } else {
       // A preset puts its span in place of the boxes, and empties them so
       // that a timeframe typed earlier is not left showing over an answer
-      // it played no part in. The answer writes back what it resolved to.
+      // it played no part in. The answer writes back the From it resolved
+      // to and leaves the To empty, which means now.
       fromBox.value = "";
       toBox.value = "";
       if (span !== null) { ask.last = span; }
@@ -396,10 +397,18 @@ footer[hidden] { display: none; }
               || text.trim() || UNREACHED);
       return;
     }
-    // Written back only when there is a time to write. A From of null is a
-    // search from the first stored flow, and an empty box already says so.
-    if (typeof answer.from === "string") { fromBox.value = answer.from; }
-    if (typeof answer.to === "string") { toBox.value = answer.to; }
+    // Written back on the answer to a new search only, and only when there
+    // is a time to write. A continue's answer never touches the boxes: it
+    // runs over the timeframe its first page already wrote, and writing it
+    // again overwrote a time the reader was typing. A From of null is a
+    // search from the first stored flow, and a To of null is one up to now,
+    // which an empty box already says. The To is null unless one was typed,
+    // because a To filled in from the preset the page opens on stopped every
+    // later search from the boxes at the minute the page opened.
+    if (fresh) {
+      if (typeof answer.from === "string") { fromBox.value = answer.from; }
+      if (typeof answer.to === "string") { toBox.value = answer.to; }
+    }
     if (answer.countries) { wantFlags(); }
     // The whole answer goes on in one append. Up to five hundred flows and
     // the day lines between them are built into a fragment first, so the
@@ -452,7 +461,9 @@ footer[hidden] { display: none; }
   });
 
   // Opened on the last hour, so that the page shows something at once and
-  // the boxes show the reader what a timeframe looks like.
+  // the From box shows the reader what a time looks like. The To box stays
+  // empty, which is now, so a search from the boxes later still runs to the
+  // moment it is made.
   search(3600);
 })();
 </script>

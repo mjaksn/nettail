@@ -1562,6 +1562,17 @@ try:
                                        "collector time") if words in sought]
         check("and writes none of the collector's sentences",
               code == 200 and not written, repr(written))
+        # The boxes are written back from the answer to a new search and
+        # never from a continue's, which overwrote a time being typed. Both
+        # writes are inside the one block that asks, and there are no others.
+        guarded = re.search(r"\n(\s*)if \(fresh\) \{\n(.*?)\n\1\}", sought,
+                            re.S)
+        writes = re.findall(r"(?:fromBox|toBox)\.value = answer\.", sought)
+        check("the boxes are written back on a new search only",
+              guarded is not None and len(writes) == 2
+              and "fromBox.value = answer.from" in guarded.group(2)
+              and "toBox.value = answer.to" in guarded.group(2),
+              repr((guarded and guarded.group(2), writes)))
 
         code, headers, raw = post_raw(searching, "search", {})
         deadline = time.time() + TIMEOUT
@@ -1581,10 +1592,12 @@ try:
         check("and the zone the times are in",
               str(answer.get("zone", "")).startswith("collector time, UTC"),
               repr(answer.get("zone")))
+        # No To was typed, so none is written back. An empty To is now, and
+        # a To filled in from the answer stopped every later search from the
+        # boxes at the minute this one ran.
         check("and the timeframe as the boxes write it, from the beginning",
               "from" in answer and answer["from"] is None
-              and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d",
-                               str(answer.get("to"))) is not None,
+              and "to" in answer and answer["to"] is None,
               repr((answer.get("from"), answer.get("to"))))
         job = taken[-1] if taken else None
         check("the receive loop was handed a job with the ask on it",
@@ -1618,6 +1631,22 @@ try:
         check("and the answer writes back the minute that was posted",
               code == 200 and answer.get("to") == posted_to,
               repr(answer.get("to")))
+        # A preset and a From with the To left empty both run up to now, and
+        # neither writes a To back: the page opens on a preset, so a To
+        # written then froze every search from the boxes at that minute.
+        code, answer = post_json("search", {"last": 3600})
+        check("a preset writes back the From it resolved to",
+              code == 200 and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d",
+                                           str(answer.get("from"))) is not None,
+              repr(answer and answer.get("from")))
+        check("and no To", code == 200 and "to" in answer
+              and answer["to"] is None, repr(answer and answer.get("to")))
+        code, answer = post_json("search", {"from": "2026-12-18T11:00",
+                                            "to": None})
+        check("a From with the To left empty writes back no To either",
+              code == 200 and answer.get("from") == "2026-12-18T11:00"
+              and "to" in answer and answer["to"] is None,
+              repr(answer and (answer.get("from"), answer.get("to"))))
         code, answer = post_json("search", {"order": "oldest",
                                             "dst": "198.51.100.1"})
         check("an order and a destination reach the query",
@@ -1642,6 +1671,9 @@ try:
               repr((answer, asked)))
         check("carrying on its count and its day",
               asked.shown == 7 and asked.day == "2026-12-17", repr(asked))
+        check("and a continue writes back no To, whatever its bounds",
+              answer is not None and "to" in answer and answer["to"] is None,
+              repr(answer and answer.get("to")))
 
         # The last minute a To box takes is local time, so west of UTC it is
         # after the year 3000 has begun there. A first page searched up to it

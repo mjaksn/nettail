@@ -1227,15 +1227,15 @@ are: reading what was stored changes nothing the collector is doing.
 rule the dialog and the filter follow, and it bites harder here, because a
 search is where a page would most naturally reach for time arithmetic and
 sentences of its own. The page sends the boxes as they were typed. The
-collector reads the timeframe in its own time zone, writes the times it
-resolved back for the boxes, says which zone beside them, spells out each day
-line, and writes the summary under the table and the name of the button
-beside it. `test_web_server` greps the page for a column name, for `Date`
+collector reads the timeframe in its own time zone, writes back the From it
+resolved and a To only where one was typed, says which zone beside them,
+spells out each day line, and writes the summary under the table and the name
+of the button beside it. `test_web_server` greps the page for a column name, for `Date`
 arithmetic and for the collector's sentences, and checks that it reads every
 part of an answer. The one sentence the page has of its own is for a
 collector it could not reach, which by then has sent no words to show.
 
-Fourteen things about it are easy to break and quiet when broken.
+Fifteen things about it are easy to break and quiet when broken.
 
 - **SQL walks one index and Python does every other test.** `walk_sql` names
   at most one address, so SQLite walks one index in the order the page shows,
@@ -1276,13 +1276,26 @@ Fourteen things about it are easy to break and quiet when broken.
   a box takes is after 1 January 3000 UTC anywhere west of UTC.
 - **A box names a whole minute.** A From is the start of the minute it names
   and a To is through the end of its minute, `math.nextafter(t + 60.0, 0.0)`,
-  so the same minute in both boxes is that minute. The answer writes the To it
-  resolved back into its box as a minute, and while a To was read as the
-  first second of its minute, searching again from the boxes stopped at the
-  top of the current minute and missed every flow that had arrived since. A
-  browser run found it, not a test. `box_text` floors to the second for the
-  same round trip, since `fromtimestamp` rounds to the microsecond and would
-  carry the last instant of a minute into the next one.
+  so the same minute in both boxes is that minute. A typed To is written back
+  into its box as a minute, and while a To was read as the first second of
+  its minute, searching again from the boxes stopped at the top of that
+  minute and missed every flow that had arrived in the rest of it. A browser
+  run found it, not a test. `box_text` floors to the second for the same
+  round trip, since `fromtimestamp` rounds to the microsecond and would carry
+  the last instant of a minute into the next one.
+- **Only a typed To is written back, and only on a new search.**
+  `search_request` answers `to` as null for a preset, for an empty To and for
+  every continue, though the bound the walk runs to is unchanged: no To is
+  still now. The page opens on a preset, and while every answer wrote back
+  the To it resolved, the box was filled from the first second and every
+  later search from the boxes stopped at the minute the page opened, leaving
+  out every flow since and saying nothing. An empty To already means now, so
+  leaving it empty is the truth. The same write turned a From in the future
+  with no To into a To of now, and the next search was refused with "From is
+  after To". The page writes the boxes back from the answer to a new search
+  only, since a continue's answer overwrote a time being typed, and
+  `test_web_server` checks that both writes sit inside the one `if (fresh)`
+  block. A review found it and a browser run confirmed it.
 - **A typed year outside 1971 to 2999 is refused by the parsed year, before
   the platform's clock is asked.** Windows cannot convert a local time before
   1970 and its clock ends in the year 3000, where Linux converts both, so
@@ -1375,12 +1388,14 @@ queue for it, since its rows arrive in one piece or not at all.
 Nothing in the suite runs the page, so it is a manual check too, against a
 store large enough that a search can run out of time. Open the search page
 with no live tab open and search, which is the case the drain's position is
-for. Send traffic and search from the boxes, with the To on the current
-minute, for a flow that has just arrived. Page with the button to the start of
-a large store, newest first and then oldest first, and watch the count carry
-on and the day lines fall where the TIME column changes day. Run with
-`--country` and check the flags and the credit at the foot of the page. Type
-an address that is not one and read the refusal under the table.
+for. Wait for the minute the page opened in to pass, send traffic, and search
+from the boxes for a flow that has just arrived, once with the To left empty
+and once with it on the current minute. Put a From in the future with the To
+empty and search twice; the second is not refused. Page with the button to the
+start of a large store, newest first and then oldest first, and watch the
+count carry on and the day lines fall where the TIME column changes day. Run
+with `--country` and check the flags and the credit at the foot of the page.
+Type an address that is not one and read the refusal under the table.
 
 ## Resuming a session
 
