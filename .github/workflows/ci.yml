@@ -127,9 +127,9 @@ jobs:
           assert data.exists(), "supplemental-services missing from the wheel"
           assert services.load() is None, "the shipped list did not load"
           assert services.service_name(5353, 17) == "mdns", "5353 was not named"
-          # The other file that has to be listed as package data. Left out, a
-          # collector started with --web prints a URL that serves an error, so
-          # it is checked here rather than discovered by somebody using it.
+          # The page, which has to be listed as package data too. Left out, a
+          # collector started with --web stops at startup, so it is checked
+          # here rather than discovered by somebody using it.
           page = here / "web.html"
           assert page.exists(), "web.html missing from the wheel"
           # And the two files every page is assembled from. Left out, the

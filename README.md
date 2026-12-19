@@ -107,7 +107,7 @@ nettail --json > flows.jsonl
 nettail --json flows.jsonl
 
 # Keep thirty days of flow history rather than fourteen, for the browser to
-# scroll back into and to replay a tab that was in the background
+# scroll back into and search, and to replay a tab that was in the background
 nettail --flow-retention-days 30
 
 # Or keep no flow history at all
@@ -267,7 +267,7 @@ usage: nettail [-h] [--version] [--config FILE | --save-config [FILE]]
 | `--verbose` | off | Print every decoded field on an indented line under each flow, and report datagrams that could not be decoded. The `v` key moves the same setting mid-run |
 | `--templates` | off | Spell out each template the first time an exporter sends it, and note in one line each time a template is sent again. v9 and IPFIX only; v5 carries no templates. The `t` key moves the same setting mid-run |
 | `--json [FILE]` | off | Emit one JSON object per flow. On its own, or given `-`, the objects go to stdout in place of the table. Given a path they are appended to that file instead, and the table, the keys and the browser view carry on as if the flag were not there |
-| `--flow-store [FILE]` | on | Where to keep the local SQLite history of shown flows. By default, and on its own, it writes under a per-user data directory (`%APPDATA%\nettail` on Windows, `~/Library/Application Support/nettail` on macOS, and `$XDG_DATA_HOME/nettail` or `~/.local/share/nettail` elsewhere); given a path it writes there instead, and `off` keeps no history. The history is what a browser scrolls back into and what a backgrounded tab is replayed from when it comes back. A store that cannot be opened stops the run and says so |
+| `--flow-store [FILE]` | on | Where to keep the local SQLite history of shown flows. By default, and on its own, it writes under a per-user data directory (`%APPDATA%\nettail` on Windows, `~/Library/Application Support/nettail` on macOS, and `$XDG_DATA_HOME/nettail` or `~/.local/share/nettail` elsewhere); given a path it writes there instead, and `off` keeps no history. The history is what a browser scrolls back into, what the search page searches, and what a backgrounded tab is replayed from when it comes back. A store that cannot be opened stops the run and says so |
 | `--flow-retention-days DAYS` | `14` | How long to keep rows in the durable flow store. At least one day, and a value of 14 keeps the last two weeks unless you change it |
 | `--flow-prune-every SECONDS` | `43200` | How often old rows are pruned from the SQLite store. This is 12 hours by default, and it is a background maintenance pass rather than a freeze on the collector |
 | `--flow-commit-every SECONDS` | `1` | How often buffered writes are committed to the file. Lower values make the history more current, while higher values allow a little more batching |
@@ -290,7 +290,7 @@ All off unless `--web` is given. See [The web interface](#the-web-interface).
 | `--web-port PORT` | `2056` | Port for the web interface. `0` has the system pick a free one, and the printed URL names the port it picked unless `--web-url` gave the URL |
 | `--web-bind ADDR` | `127.0.0.1` | Address for the web interface. Anything other than loopback exposes this network's traffic over cleartext HTTP, and is warned about at startup |
 | `--web-host NAME` | none | A name the view answers to. Under the loopback default it is added beside `localhost`; under another `--web-bind`, which otherwise answers to any name, it restricts the view to the names given. May be repeated |
-| `--web-url URL` | none | The address a browser opens when a reverse proxy stands in front of the view, such as `https://flows.example.com`. The view answers to that name with no port or with the URL's own and takes the page's requests (key presses, row clicks, filters and scrolling back) from that origin, the printed URL becomes it, and the name narrows the view as `--web-host` does. The proxy serves the view from the root of that name. See [Behind a reverse proxy](#behind-a-reverse-proxy) |
+| `--web-url URL` | none | The address a browser opens when a reverse proxy stands in front of the view, such as `https://flows.example.com`. The view answers to that name with no port or with the URL's own and takes the page's requests (key presses, row clicks, filters, scrolling back and searches) from that origin, the printed URL becomes it, and the name narrows the view as `--web-host` does. The proxy serves the view from the root of that name. See [Behind a reverse proxy](#behind-a-reverse-proxy) |
 | `--web-colour WHEN` | `on` | Colour in the browser view: `on` or `off`. A browser is a colour-capable reader whatever stdout is, so a redirected run does not take the colour out of it. `--web-color` is accepted too |
 | `--web-token TOKEN` | random | Use this token in the URL instead of a fresh random one, so a bookmark survives a restart, and so does a tab left open under `--resume`. Taken from `NETTAIL_WEB_TOKEN` in the environment when the flag is not given, which is how an installed service receives one without it appearing in `ps` |
 | `--web-readonly` | off | Serve the display but accept no keys from the browser |
@@ -1013,9 +1013,11 @@ Everything the terminal shows, arriving as it arrives:
   them, and the exit summary when the collector stops.
 - **A status footer** carrying what the terminal's status bar carries.
 
-And one thing the terminal does not show: click a flow row and a dialog opens
-with everything the collector knows about it. See [Clicking a
-flow](#clicking-a-flow).
+And two things the terminal does not show. Click a flow row and a dialog opens
+with everything the collector knows about it; see [Clicking a
+flow](#clicking-a-flow). And with a flow store, a second page searches the
+flows the collector has kept; see [Searching the stored
+flows](#searching-the-stored-flows).
 
 ### Clicking a flow
 
@@ -1193,7 +1195,14 @@ The store is kept for a limited time. `--flow-retention-days` sets the window,
 `--flow-prune-every` decides how often old rows are dropped, and
 `--flow-commit-every` decides how often buffered writes are flushed to disk.
 That means a tab that went to the background can still ask for the rows it
-missed, without the process having to keep every flow it ever saw in memory.
+missed, and the [search page](#searching-the-stored-flows) has something to
+search, without the process having to keep every flow it ever saw in memory.
+
+A flow an exporter sent with only its post-NAT addresses, and no address from
+before translation, used to be stored with no address to search by. That is
+put right for flows stored from the release with the search page on, but one
+stored before it cannot be found by address, only by a search that names
+none.
 
 ### Resuming a session
 
@@ -1310,6 +1319,100 @@ collector keeps the record and the datagram only for the last few thousand
 flows it sent live, so a row fetched from the store is answered with the
 statistics for its two ends and for the pair, which are what the dialog shows
 for any flow the collector no longer holds.
+
+### Searching the stored flows
+
+With a flow store, the top bar has a **Search** link, and it opens a second
+page in a tab of its own, at the same address with `search` on the end. The
+live tab goes on following the flows meanwhile. The search page looks through
+every flow the store still holds, by any of these:
+
+- **Source**, the address a flow came from
+- **Destination**, the address it went to
+- **Port**, either end's port, from 0 to 65535
+- **From** and **To**, the timeframe it arrived in
+
+A box left empty matches anything. Answers come five hundred rows at a time,
+newest first unless **Order** says oldest first, with a line naming the day at
+the top of a search and wherever the day changes from one row to the next.
+
+**Each address box is held to its own side.** An address in Source finds the
+flows it sent and not the ones sent to it, and Destination is the other way
+round. To see a conversation in both directions, search for it twice with the
+two addresses swapped; to see everything one address did, search for it once
+in each box. The port is the one box that matches either end, so `53` finds
+the queries and the answers both. An address may be written any way that is
+legal, so `2001:DB8::0001` finds what the store holds as `2001:db8::1`, and
+spaces pasted round it are ignored. It is matched whole: there is no search by
+prefix or by range.
+
+**The timeframe is the collector's clock.** The boxes are read in the time zone
+of the machine the collector runs on, which need not be the browser's, and the
+page says which beside them, as `collector time, UTC+01:00` or whatever the
+offset is. A From is the start of the minute it names and a To runs to the end
+of the minute it names, so the same minute in both boxes is that one minute,
+and a To of the current minute takes in the flows still arriving in it. An
+empty From is the first stored flow and an empty To is now. **last hour**,
+**last day** and **everything** fill the timeframe in for you, and every answer
+writes the timeframe it searched back into the boxes. The page opens on the
+last hour.
+
+**A row can sit just outside its timeframe.** The timeframe is matched on when
+a flow arrived at the collector. The TIME a row shows is when the flow started,
+exactly as its live row showed it, and an exporter sends a flow only once it
+has ended or been running long enough to report, so the TIME is earlier. A
+flow that started at 13:58 and arrived at 14:01 is found by a search from
+14:00 and shows 13:58. The rows are in the order they arrived, too, so the
+TIME column can step back from one row to the next.
+
+**Names are the ones the flow had.** A searched row shows the hostname the
+collector knew for each address when the flow arrived, which the store keeps
+with it, and nothing is looked up to draw it: what an address answers to today
+is not what it answered to then. A flow stored before its name was known, or
+by a release that kept no names, shows its address. The keys still decide how
+a row is drawn, so `n` puts names in place of addresses here as on the live
+page, and `p` and `v` add their lines under a row. The flags are the exception
+to all of that: they come from whatever country database the collector has
+loaded now, and any credit that database is owed sits at the foot of the page.
+
+**A search is a moment behind, and no further back than the store.** The
+collector writes flows to the store in batches, every `--flow-commit-every`
+seconds and once a second by default, and a search reads only what has been
+written, so the last second or so of flows may not be found yet. Nor does it
+reach past `--flow-retention-days`, and it finds only what the store kept,
+which is the flows the collector showed: under `--external-only`, a flow
+between two machines on this network was never stored.
+
+**A slow search stops and can be carried on.** A search walks the store for
+five seconds at most. One that runs out of time says how far it got and offers
+**Keep searching**; one that fills its page offers **Older** or **Newer**,
+whichever way the order runs; and one that found everything says so. Carried
+on, a search counts on from the rows already shown and puts the next ones
+under them:
+
+```
+500 flows shown, the oldest at 09:12:44.031.
+1,204 flows so far. Searched back to those that arrived by 08:41 on 17 December.
+1,377 flows. That is every match.
+```
+
+Carrying on searches the same timeframe the first page did, so a search of
+the last hour does not move on with the clock between pages. A new search
+empties the table.
+
+Only one search runs at a time, from every browser watching the collector
+together, and a second is told `Another search is running. Try again in a
+moment.` The search page holds no connection open, so it is not one of the
+four browsers the live view allows. It works under `--web-readonly`, since
+reading what was stored changes nothing the collector is doing. A search the
+collector refuses says why in the line under the table, in the collector's own
+words, such as `an address is one IPv4 or IPv6 address`. A searched row cannot
+be clicked: the [details dialog](#clicking-a-flow) answers about the flows the
+collector sent a tab live, and a searched row was never one of those.
+
+It needs the store. Under `--flow-store off` there is nothing to search, the
+link does not appear, and the page's address answers `this collector keeps no
+flow history`.
 
 ### Following the tail
 
@@ -1453,12 +1556,12 @@ nettail --web --web-url https://flows.example.com
 ```
 
 The view then answers to that name with no port or with the URL's own, takes
-the page's requests from exactly that origin (key presses, row clicks, filters
-and scrolling back alike), and prints that address with the token on the end.
-The name narrows the view as `--web-host` does, so under a routable
-`--web-bind` it answers to its own address and that name rather than to any
-name at all. Nothing from an `X-Forwarded-` header is read: anybody who can
-reach the port directly can send one.
+the page's requests from exactly that origin (key presses, row clicks,
+filters, scrolling back and searches alike), and prints that address with the
+token on the end. The name narrows the view as `--web-host` does, so under a
+routable `--web-bind` it answers to its own address and that name rather than
+to any name at all. Nothing from an `X-Forwarded-` header is read: anybody who
+can reach the port directly can send one.
 
 The proxy has to serve the view from the root of a name of its own, since the
 routes start at `/t/`, and has to pass the event stream through unbuffered.
@@ -1522,7 +1625,11 @@ of stdout. `--web-colour off` is how a run says otherwise.
 ### Limits
 
 - Four browsers at once. Each holds a connection open for as long as its tab
-  is, and the cap is what stops that being unbounded.
+  is, and the cap is what stops that being unbounded. The search page holds
+  none and is not counted.
+- One search at a time, from every browser together, five hundred rows to a
+  page, and five seconds of walking the store before a search stops to say how
+  far it got.
 - A browser that falls a long way behind has the oldest events dropped and is
   told how many, rather than being shown a gap that looks like continuity.
 - The page keeps the last few thousand rows and trims the rest, saying so when
@@ -1536,7 +1643,10 @@ of stdout. `--web-colour off` is how a run says otherwise.
   collector questions only when the reader does something, a click on a flow,
   a filter, a scroll back, a key, and once when a stream is refused, to tell a
   collector that is restarting from one with another token. Everything else it
-  needs is inside it, and it reaches for nothing off this machine at all.
+  needs is inside it, and it reaches for nothing off this machine at all. The
+  search page is the same: it fetches the same font on the same terms, and
+  asks the collector something only when a search is made, the one it opens
+  with included.
 
 ---
 
@@ -2029,6 +2139,12 @@ The reconstruction is rejected and the export time substituted if the result lan
 more than a day from now, which guards against the uptime counter wrapping at 49.7
 days.
 
+A row read back out of the flow store, replayed, scrolled back to or searched
+for, shows the time worked out when the flow arrived, which the store keeps
+with it, rather than working it out again. Worked out again a day or more
+later, a v5 or v9 time would land more than a day from now and be replaced by
+the export time.
+
 ---
 
 ## Hostname resolution
@@ -2244,9 +2360,10 @@ stand in for, so a GeoLite2 file is one you fetch yourself and point
 The credit that licence asks for is this program's to pay rather than yours. A
 run reading a DB-IP database says `IP Geolocation by DB-IP, https://db-ip.com`
 on its startup line, and the browser view, which is the reader DB-IP's own
-wording asks for a link, puts one at the end of its status bar. Both come from
-what the file says it is rather than from how it arrived, so a DB-IP file you
-fetched by hand is credited exactly as one fetched here is.
+wording asks for a link, puts one at the end of its status bar, and the search
+page puts one at its foot. Both come from what the file says it is rather than
+from how it arrived, so a DB-IP file you fetched by hand is credited exactly as
+one fetched here is.
 
 Nothing is asked where nobody could answer. Both stdin and stderr have to be a
 terminal, which they are not under systemd, cron, a pipe or a container. Those
@@ -2392,15 +2509,17 @@ So the collector ships the font and serves it. `flags.woff2` is 78 KB of
 colour vector flags and nothing else, fetched from the token's own URL and used
 for the regional indicator letters alone, so a machine that already draws flags
 goes on using its own font for every other character on the page. It is the one
-thing the page asks for besides itself, and the one exception to its being a
-single file. A build without it falls back to the machine's emoji fonts exactly
-as before, which is what the fonts named after it in the stylesheet are for.
+file either page asks for besides itself, and the one exception to each being
+served as a single file. A build without it falls back to the machine's emoji
+fonts exactly as before, which is what the fonts named after it in the
+stylesheet are for.
 
-It is fetched only by a page that has flags to draw. The collector says in
-every status frame whether it is marking countries, and the page asks for the
-font on the strength of that and nothing else, once: a run without `--country`
-never sends it, and pressing `g` mid-run has the browser fetch it within a
-repaint interval. It is served with a year's caching and marked immutable,
+It is fetched only by a page that has flags to draw. The collector says in every
+status frame whether it is marking countries, and the page asks for the font on
+the strength of that and nothing else, once: a run without `--country` never
+sends it, and pressing `g` mid-run has the browser fetch it within a repaint
+interval. The search page is told the same with every search's results and asks
+on the same terms. It is served with a year's caching and marked immutable,
 since it changes only with a new version of this program, under a URL whose
 token has changed as well.
 
@@ -2932,8 +3051,11 @@ subprocesses. Everything else is the package:
 | `qr.py` | the web interface URL, encoded and drawn as a QR code |
 | `feed.py` | the events a browser watches, and the bounded queues they wait in |
 | `web.py` | serving those events over HTTP, and taking keys back from a browser |
-| `web.html` | the page itself, shipped as package data |
-| `flags.woff2` | the country flags the browser view draws, shipped as package data, and the one thing the page fetches besides itself |
+| `search.py` | searching the stored flows by address, port and time, and the words a search is answered with |
+| `web.html` | the live page, shipped as package data |
+| `search.html` | the page that searches the stored flows, shipped as package data |
+| `web-shared.css`, `web-shared.js` | the style, the colour converter, the font loader and the country credit both pages draw with, spliced into each when it is loaded, shipped as package data |
+| `flags.woff2` | the country flags the browser view draws, shipped as package data, and the one file either page fetches besides itself |
 | `flags-licence` | where that font came from and under what terms, which has to travel with it |
 | `cli.py` | argument parsing, the receive loop, and the exit summary |
 | `tally.py` | the running totals behind the traffic summary |
@@ -3036,7 +3158,8 @@ web interface](#the-web-interface).
 ### Key presses in the browser are refused with 403
 
 The page loads and every key press, click on a row, filter and scroll back in
-time is answered `bad origin`. The browser's `Origin` header named a site the
+time is answered `bad origin`, and so is every search, which the search page
+says in the line under its table. The browser's `Origin` header named a site the
 view does not take. The collector says which on stderr: the first refusal in
 full, naming the route, the origin that was sent and the ones that would have
 been taken, then a line for each refusal after it, up to five every ten seconds
@@ -3071,18 +3194,19 @@ python tests/run.py tally keys    # only suites whose name contains either
 python tests/run.py -v            # print every check, not only failures
 ```
 
-2775 checks across 42 suites, in about a minute and a half. No test
+3321 checks across 44 suites, in about a minute and a half. No test
 dependencies and no test runner to learn: the suites need only netflume and
 lanname, the same as the collector.
 
 ### Traffic for the checks a suite cannot make
 
 Nothing in the suite draws on a terminal or opens a browser, so the sticky
-header and the status bar sharing a scroll region, the QR code, a country
-flag, the details dialog and whether the columns still line up are all pinned
-by somebody looking at them. That needs flows arriving while you watch, and
-`tests/tools/send_flows.py` sends them. It is a tool rather than a suite:
-`run.py` collects `test_*.py` and nothing else, so it never runs on its own.
+header and the status bar sharing a scroll region, the QR code, a country flag,
+the details dialog, the search page and whether the columns still line up are
+all pinned by somebody looking at them. That needs flows arriving while you
+watch, and `tests/tools/send_flows.py` sends them. It is a tool rather than a
+suite: `run.py` collects `test_*.py` and nothing else, so it never runs on its
+own.
 
 ```bash
 python tests/tools/send_flows.py --port 2057
@@ -3135,9 +3259,10 @@ another suite's result.
 | `test_size_scale`, `test_size_window`, `test_size_observe` | the BYTES colour ramp, its sliding window, and what it ranges against |
 | `test_sticky_header`, `test_sticky_resize`, `test_sticky_shutdown`, `test_sticky_toggle` | the scroll region, what a resize does to it, giving the terminal back, and the `k` key handing the margins to the status bar and taking them back |
 | `test_status_lines`, `test_status_bar`, `test_status_shutdown` | what the bar says at every width, the rows it claims, and the two features sharing one scroll region |
-| `test_flow_display` | the direction arrow, names in place of addresses, and the mac line sitting under the columns it belongs to |
+| `test_flow_display` | the direction arrow, names in place of addresses, the mac line sitting under the columns it belongs to, and a stored row drawn with its own time and its own names |
 | `test_templates` | a template spelled out the first time it arrives, a line for each resend after that, the shape again when an ID is redefined, and none of it without `--templates` |
-| `test_flow_store` | the flow store: where the file goes by default, one row in and back out, writes held until the commit cadence, and retention |
+| `test_flow_store` | the flow store: where the file goes by default, one row in and back out, writes held until the commit cadence, retention, and a flow with only post-NAT addresses stored under them |
+| `test_search` | the stored flow search: each address held to its own side, port 0 and either port, a cursor that always advances and survives a prune, the time budget, the timeframe read in the collector's zone with a To through the end of its minute, and every sentence a search is answered with |
 | `test_resume` | `--resume`: the tally, the traffic tables, the ring and a whole session read back exactly as they were saved, a template that needs no resend, a key kept only where the command line agrees, a damaged session met with a new one, and a collector killed hard and started again |
 | `test_colour` | colour decided per reader, painted once and taken out again for whichever of the two refused it |
 | `test_help_colour` | the help staying plain on 3.14, where argparse settles colour before this program can |
@@ -3154,9 +3279,9 @@ another suite's result.
 | `test_traffic` | per address and per pair accounting, chiefly that a direction there is read from the endpoint rather than from the edge of the network, and that every table it keeps is bounded |
 | `test_detail` | the flow details report, with its TCP flag names and its field labels held against netflume's own tables so an addition upstream fails here rather than arriving as a bare key |
 | `test_web_feed` | the event bus: what it publishes, what it drops when a browser falls behind, and the greeting a late arrival gets |
-| `test_web_server` | the stream against a real server: the greeting, the events, the watcher cap, and the exit summary reaching a browser that is still open |
+| `test_web_server` | the stream against a real server: the greeting, the events, the watcher cap, and the exit summary reaching a browser that is still open; the shared code spliced into both pages; and the search route, with every refusal it gives |
 | `test_web_security` | everything the web interface refuses: forged tokens, forged `Host` and `Origin` headers, paths that try to reach the filesystem, and keys the collector does not answer |
-| `test_web_keys` | browser keys driven through the real receive loop, including the two `--json` interactions nobody would notice going wrong |
+| `test_web_keys` | browser keys driven through the real receive loop, including the two `--json` interactions nobody would notice going wrong, and searches drawn there with nobody watching and nothing arriving |
 | `test_container_warning` | which of the two web bind warnings is printed, and that guessing at a container only ever chooses prose |
 | `test_size_end_to_end` | a real collector on loopback, fed real v5 datagrams, with the scale fixed and re-ranging |
 | `test_version` | `--version`, and the package, pyproject and changelog agreeing about the number |
@@ -3187,14 +3312,15 @@ human too.
   answers keys. Fine for a home or small office link; under heavy load the right
   change is to move the socket read into its own thread feeding a bounded queue.
   `--web` adds threads, but none of them go near the socket or change any
-  collector state: they read a queue and serve it, which is what keeps this
-  claim true of the part that matters.
+  collector state: they read a queue and serve it, or for a search read the
+  flow store through a read-only connection of their own, which is what keeps
+  this claim true of the part that matters.
 - **Persistence is on by default.** Every shown flow is written to a local
-  SQLite file, which a backgrounded tab is replayed from when it comes back and
-  which the page scrolls back into, so a web reader is not forced to live
-  entirely in the moment. `--flow-store off` turns it off. A browser
-  opened late is still shown the banner, the current figures, and whatever
-  retained rows the store can answer from.
+  SQLite file, which a backgrounded tab is replayed from when it comes back,
+  which the page scrolls back into and which the search page searches, so a
+  web reader is not forced to live entirely in the moment. `--flow-store off`
+  turns it off. A browser opened late is still shown the banner, the current
+  figures, and whatever retained rows the store can answer from.
 - **The web interface has no TLS and no login.** A token in the URL over plain
   HTTP is enough for something bound to loopback and nowhere near enough for
   anything else. See [The web interface](#the-web-interface).

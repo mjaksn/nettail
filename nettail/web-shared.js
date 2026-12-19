@@ -6,11 +6,12 @@
   // so a page defines that first and this comes after it.
 
   // The flags font, asked for only by a page that has flags to draw, and then
-  // only once. `wantFlags` is called from the status handler when the
-  // collector says it is marking countries, which is a fact about how it was
-  // started and about the g key rather than anything the page can work out for
-  // itself: a run without --country never shows a flag, and 78 KB it will
-  // never draw a character with is 78 KB not worth sending.
+  // only once. `wantFlags` is called when the collector says it is marking
+  // countries, from the status handler on the live page and from a search's
+  // answer on the search page. That is a fact about how it was started and
+  // about the g key rather than anything a page can work out for itself: a
+  // run without --country never shows a flag, and 78 KB it will never draw a
+  // character with is 78 KB not worth sending.
   //
   // Fetched rather than declared in an @font-face, because that rule would
   // resolve its url against the page's own address, and that address is

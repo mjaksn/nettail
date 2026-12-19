@@ -283,9 +283,9 @@ SHARED_SCRIPT_MARK = "/*@shared-script@*/"
 _MARKS = re.compile(re.escape(SHARED_STYLE_MARK) + "|"
                     + re.escape(SHARED_SCRIPT_MARK))
 
-# The flags font, and the one thing this interface serves that is not the page.
+# The flags font, and the one file this interface serves that is not a page.
 #
-# The page is otherwise served as a single file on purpose, and this is the
+# Each page is otherwise served as a single file on purpose, and this is the
 # exception it is worth making. A country flag is two regional indicator
 # letters and no monospace font has a glyph for the pair, so the browser falls
 # back to whatever emoji font the machine has: Windows has none that draws a

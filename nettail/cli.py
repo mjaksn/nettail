@@ -1564,10 +1564,10 @@ def build_parser():
                     type=store.store_arg, metavar="FILE",
                     default=store.default_path(),
                     help="where to keep the local SQLite history of shown "
-                         "flows, which the browser view scrolls back into and "
-                         "replays a returning tab from. On by default, "
-                         "writing to %s; given a path, writes there instead, "
-                         "and %s keeps no history at all"
+                         "flows, which the browser view scrolls back into, "
+                         "searches and replays a returning tab from. On by "
+                         "default, writing to %s; given a path, writes there "
+                         "instead, and %s keeps no history at all"
                          % (store.default_path(), store.OFF))
     ap.add_argument("--flow-retention-days", type=store.retention_arg,
                     default=14, metavar="DAYS",
@@ -1653,11 +1653,11 @@ def build_parser():
                               "https://flows.example.com. The view answers to "
                               "that name with no port or with the URL's own "
                               "and takes the page's requests (key presses, "
-                              "row clicks, filters and scrolling back) from "
-                              "that origin, the printed URL becomes it, and "
-                              "the name narrows the view as --web-host does. "
-                              "The proxy serves the view from the root of "
-                              "that name")
+                              "row clicks, filters, scrolling back and "
+                              "searches) from that origin, the printed URL "
+                              "becomes it, and the name narrows the view as "
+                              "--web-host does. The proxy serves the view "
+                              "from the root of that name")
     web_grp.add_argument("--web-token", type=web_token_arg, default=None,
                          metavar="TOKEN",
                          help="use this token in the URL instead of a fresh "

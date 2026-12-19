@@ -63,14 +63,18 @@ serves it to a browser. That is a mirror rather than a second program. It
 decides nothing about what a flow looks like; it is handed the cells the
 terminal row was built from and lays them out in a table.
 
-It has two things of its own now. One is the details dialog a click on a row
-opens. That is not a mirror of anything, since there is nowhere on a console
-to put it, but the rule above still holds inside it: every value in that
-dialog is worked out and written out by the collector and the page names no
-field, no flag and no protocol. See "Asking about a flow". The other is the
+It has three things of its own now. One is the details dialog a click on a
+row opens. That is not a mirror of anything, since there is nowhere on a
+console to put it, but the rule above still holds inside it: every value in
+that dialog is worked out and written out by the collector and the page names
+no field, no flag and no protocol. See "Asking about a flow". Another is the
 filter box, which decides which new flows one tab is sent and nothing else,
 and the same rule holds there too: the collector does the matching and the
-page draws what arrives. See "Filtering new flows".
+page draws what arrives. See "Filtering new flows". The third is a second
+page, which searches the flows the store has kept, and the rule holds there
+as well: the collector walks the store, draws every row and writes every
+sentence, and the page sends what was typed and shows what comes back. See
+"Searching stored flows".
 
 ## Data sensitivity: Level 2
 
@@ -136,11 +140,11 @@ There are no test dependencies and there is not meant to be one.
 
 Several things here are pinned only by a person looking at them, and each of
 the sections below says so where it comes up: the QR code, a country flag, the
-details dialog, the frame queue, and the sticky header and status bar sharing
-one scroll region. All of them need flows arriving while somebody watches.
-`tests/tools/send_flows.py` is what sends them, and it is a tool rather than a
-suite, so `run.py` never picks it up: that glob is `test_*.py` and nothing
-else.
+details dialog, the search page, the frame queue, and the sticky header and
+status bar sharing one scroll region. All of them need flows arriving while
+somebody watches. `tests/tools/send_flows.py` is what sends them, and it is a
+tool rather than a suite, so `run.py` never picks it up: that glob is
+`test_*.py` and nothing else.
 
 **Which exporter it is asked for decides what can be seen, and getting that
 wrong looks like a bug in this program.** NetFlow v5 has a fixed record with
@@ -195,17 +199,21 @@ test:
 - **`COLUMNS` in `display.py`** is every column, its width, its alignment and
   the gap in front of it. `HEADER_LINE` is built from it, so is
   `ENDPOINT_INDENT`, and so is the table head the browser draws, which arrives
-  over the wire in the `hello` event rather than being written down again in
-  `web.html`. The widths travel with it and are what the page's `colgroup` is
-  built from, a character count being a width on the page because the font is
-  monospace. `FLAGS` is the one column `COLUMNS` gives no width, since a
-  terminal has nothing to pad it against, and `FLAGS_WIDTH` fills that in for
-  the table by asking netflume how long the string it produces is rather than
-  counting it off a screen. The same goes for the buttons, which come from
-  `KEYS` by the same route. **The page hardcodes nothing the terminal already
-  names**, and that is the rule to hold: a second list of columns or keys
-  living in the HTML is a second thing to go stale, and nothing in the page
-  would fail loudly when it did.
+  over the wire rather than being written down again in either page: in the
+  `hello` event for the live page and in every answer for the search page,
+  both built by `web_columns`, so that the two cannot drift a column apart.
+  `test_web_keys` and `test_web_server` both hold what it builds to the list
+  the greeting carried before it moved there, byte for byte. The widths travel
+  with it and are what each page's `colgroup` is built from, a character count
+  being a width on the page because the font is monospace. `FLAGS` is the one
+  column `COLUMNS` gives no width, since a terminal has nothing to pad it
+  against, and `FLAGS_WIDTH` fills that in for the table by asking netflume
+  how long the string it produces is rather than counting it off a screen.
+  The same goes for the buttons, which come from `KEYS` by the same route.
+  **The page hardcodes nothing the terminal already names**, and that is the
+  rule to hold: a second list of columns or keys living in the HTML is a
+  second thing to go stale, and nothing in the page would fail loudly when it
+  did. `test_web_server` greps the search page for a column name in quotes.
 - **`row_cells` in `display.py`** builds one flow's cells once, plain and
   painted, and both views use them. A browser must never work a cell out for
   itself. It could not do it correctly in any case, since a service name is
@@ -223,6 +231,27 @@ test:
   rather than in `render`, and the terminal's indent travels with it: the font
   is monospace at both ends, and a style threaded through so the two views
   could disagree about it is what this whole arrangement avoids.
+
+  **A row read back out of the store is drawn by the same function, with two
+  things handed to it rather than worked out.** `when` is the `_timestamp` the
+  live row printed. `flow_timestamp` asked again later rejects a v5 or v9
+  reconstruction that lands more than a day from now and falls back to the
+  export time, so a row replayed or scrolled back to a day after it arrived
+  used to show when its datagram left the exporter. And a search hands it
+  `StoredNames` where a resolver goes, which answers the `src_host` and
+  `dst_host` the record kept and asks the resolver nothing. `stored_header` in
+  `cli.py` is the one place a stored record's header is rebuilt, for the
+  replay, the scroll back and the search alike.
+- **`ansi` in `web-shared.js`** is the one converter from the escape codes
+  the collector paints with to spans on a page, and both pages draw with it.
+  It shares that file with the font loader and the credit link, and the base
+  style and the classes it maps onto are in `web-shared.css`. `load_page`
+  splices both into each page at a marker, so each is still served as one
+  file with one style and one script. `test_web_server` holds it from both
+  ends: the served page has `function ansi(` exactly once, the shared script
+  has it, and no page on disk does; no function is declared twice in what is
+  served; and no selector but `*` and `:root` heads two rules in the served
+  style. See "Searching stored flows" for the splice.
 - **`Controls.toggles` in `keys.py`** is which keys are showing as on, and the
   browser draws every active key from it. The page held its own list before,
   of four, so `b`, `n`, `p`, `g` and `h` never lit however they were pressed
@@ -255,9 +284,13 @@ a port keeps its own answer.
 
 The data file has to stay listed in `[tool.setuptools.package-data]`. Left
 out, the wheel ships without it and every supplemental name silently becomes a
-bare port number. Three other files are listed there for the same kind of
-reason: `web.html`, `flags.woff2` and `flags-licence`. CI installs the wheel
-and asserts all four are in it.
+bare port number. Six other files are listed there for the same kind of
+reason: `web.html`, `search.html`, `web-shared.css`, `web-shared.js`,
+`flags.woff2` and `flags-licence`. CI installs the wheel and asserts all seven
+are in it, and loads both pages from it. Four of them fail loudly rather than
+quietly: both pages are read and assembled from the two shared files when the
+web interface is built, so a wheel missing any of the four stops every run
+with `--web` at startup, naming the file, with a store or without one.
 
 ## Countries
 
@@ -292,17 +325,18 @@ Six things about it are easy to break and quiet when broken.
   to decide: no monospace font has a glyph for a regional indicator pair, and
   Windows has no emoji font that draws a flag at all, so Chrome and Edge there
   drew the two letters in boxes. `flags.woff2` is the answer and is the one
-  exception to the page being a single file; the reasoning sits on `FONT_FILE`
-  in `web.py`. Three things about it are easy to undo: the page asks for it
-  through `BASE`, because a relative url in CSS resolves against whichever of
-  the page's two addresses the reader arrived by; it asks only when a status
-  frame says `countries`, because `FontFace.load()` fetches when it is called
-  and a face built at startup sent 78 KB to every browser watching a run that
-  would never draw a flag; and the emoji families still named after the
-  monospace ones are the fallback for a build with the font left out. The
-  `unicodeRange` on the face is what keeps it off every other character once
-  it is there. `flags-licence` has to stay in the wheel beside it, since the
-  artwork is CC BY 4.0 and the credit travels with the material.
+  exception to either page being served as a single file; the reasoning sits
+  on `FONT_FILE` in `web.py`. Three things about it are easy to undo: a page
+  asks for it through `BASE`, because a relative url in CSS resolves against
+  whichever of the page's two addresses the reader arrived by; it asks only
+  when it is told `countries`, in a status frame on the live page and in a
+  search's answer on the search page, because `FontFace.load()` fetches when
+  it is called and a face built at startup sent 78 KB to every browser
+  watching a run that would never draw a flag; and the emoji families still
+  named after the monospace ones are the fallback for a build with the font
+  left out. The `unicodeRange` on the face is what keeps it off every other
+  character once it is there. `flags-licence` has to stay in the wheel beside
+  it, since the artwork is CC BY 4.0 and the credit travels with the material.
   `test_country` holds the licence's checksum to the font that is actually
   there, and `test_web_server` fetches the route.
 - **Both forms are two characters wide**, on screen and to `len`, and every
@@ -369,11 +403,13 @@ knowing before touching it.
   leaving it to the reader.** `credit()` answers the words and the address for
   a DB-IP file, `describe()` puts them on the startup line, and `web_status`
   sends the pair so the page can make the link DB-IP's own wording asks a web
-  page for. It is decided from `database_type` and not from whether this
-  program did the fetching: a DB-IP file somebody installed by hand is under
-  the same terms. The page hardcodes neither the words nor the address, for
-  the reason it hardcodes no column and no key, and `test_country` greps it
-  for both.
+  page for. A search's answer carries the same pair, since the search page
+  draws flags too, and `country_credit` in `cli.py` builds it for both so the
+  two cannot come to say different things. It is decided from `database_type`
+  and not from whether this program did the fetching: a DB-IP file somebody
+  installed by hand is under the same terms. Neither page hardcodes the words
+  or the address, for the reason neither hardcodes a column, and
+  `test_country` greps the live page for both.
 - **`missing()` is not `not loaded()`.** Only a search that found nothing is
   worth offering a fetch for. A `--country-db` naming a file that is not there
   is a typo, and a file that was found and would not read is a file to name
@@ -574,8 +610,9 @@ of `ps`. `NEVER_WRITTEN` is where that lives.
 turns it off after that, writing to `store.default_path()`. Work that only
 makes a run without a store better is out of scope from here. What a storeless
 run keeps is what stops it breaking: `DisabledStore`, the zero `restore_max`
-and `history_rows` the greeting sends without one, and the page's guards on
-those zeros.
+and `history_rows` the greeting sends without one, the page's guards on those
+zeros, and the `search` the greeting sends as false, which hides the link to a
+search page that answers 404 without a store to search.
 
 Four things about it are easy to break.
 
@@ -626,16 +663,32 @@ out of the flow store, whose SQLite connection refuses every other thread.
 That last one was a request thread's job for a release, and it failed on every
 return from the background: the refusal came after the greeting, so the
 browser saw a stream that ended and retried it until it gave up. See "Asking
-about a flow" below. The one addition is a tab's own
-subscription: subscribing, leaving and setting that subscription's filter all
-happen on the request thread, under the feed's lock, because they change what
-one browser is sent rather than what the collector is doing. See "Filtering
-new flows". The other is a refused `Origin`: `note_origin` puts the refusal on
-a bounded queue of its own, or counts it under a lock when that is full,
-without blocking, and the receive loop prints it through `cli.OriginReports`.
-That is a report rather than a request, and it is limited by time as well as
-by the queue, because the token it needs is also held by a watcher given a
-`--web-readonly` URL.
+about a flow" below. One addition is a tab's own subscription: subscribing,
+leaving and setting that subscription's filter all happen on the request
+thread, under the feed's lock, because they change what one browser is sent
+rather than what the collector is doing. See "Filtering new flows". Another is
+a refused `Origin`: `note_origin` puts the refusal on a bounded queue of its
+own, or counts it under a lock when that is full, without blocking, and the
+receive loop prints it through `cli.OriginReports`. That is a report rather
+than a request, and it is limited by time as well as by the queue, because
+the token it needs is also held by a watcher given a `--web-readonly` URL.
+
+The third is the one amendment to the rule itself: **a request thread may
+also read the flow store, through a read-only connection it opens for one
+search and closes after it.** A walk that may take seconds would otherwise
+hold the receive loop for as long. It is safe where the replay above was not
+because of three things together. The connection is the search's own rather
+than the collector's, so SQLite's refusal of other threads never comes into
+it. The store is in WAL mode, so a reader and the writer never block each
+other. And `search.connect` opens it from a URI saying `mode=ro`, so a search
+can neither write to the store nor create a file where it looked. A reader
+under WAL sees only committed rows, which is why a search runs up to
+`--flow-commit-every` seconds behind the flows. What still holds is the half
+of the rule that matters for what a reader sees: what a row looks like is
+decided on the receive thread, from the display settings and the size scale
+that only it may read, so the records a search found go there on a queue to
+be drawn and the rows come back. The request thread still reads nothing the
+collector has counted and prints nothing. See "Searching stored flows".
 
 Nine things about it are easy to break and quiet when broken.
 
@@ -1156,6 +1209,174 @@ going until the start line appears, apply a filter and scroll up again, then
 scroll back to the tail and watch the rows that arrived meanwhile be sent
 again.
 
+### Searching stored flows
+
+A second page looks through the flow store by source address, destination
+address, port and timeframe. It answers at `search` beside the live page's own
+address, and the live page links to it only when the greeting says `search`,
+which it does only where there is a store. `search.py` walks the store,
+`web.py` validates the request and runs the walk, and the receive loop in
+`cli.py` draws the rows. The page holds no stream, so it is not one of the
+`MAX_CLIENTS`, and its answer comes back in the response to the POST that
+asked rather than as `{"queued":true}`, since it has nothing to hear an event
+on. It is allowed under `--web-readonly`, as the filter and the scroll back
+are: reading what was stored changes nothing the collector is doing.
+
+**The collector does the work and the page does none of it.** That is the
+rule the dialog and the filter follow, and it bites harder here, because a
+search is where a page would most naturally reach for time arithmetic and
+sentences of its own. The page sends the boxes as they were typed. The
+collector reads the timeframe in its own time zone, writes the times it
+resolved back for the boxes, says which zone beside them, spells out each day
+line, and writes the summary under the table and the name of the button
+beside it. `test_web_server` greps the page for a column name, for `Date`
+arithmetic and for the collector's sentences, and checks that it reads every
+part of an answer. The one sentence the page has of its own is for a
+collector it could not reach, which by then has sent no words to show.
+
+Fourteen things about it are easy to break and quiet when broken.
+
+- **SQL walks one index and Python does every other test.** `walk_sql` names
+  at most one address, so SQLite walks one index in the order the page shows,
+  bounded by the timeframe, and the second address and the port are tested in
+  `_matches` as the rows pass. The port is left out of the SQL because no
+  index answers "either port column", and an `OR` across two columns makes
+  SQLite give up the ordered walk for a temporary b-tree sort of everything
+  the timeframe holds, which cannot be stopped until it finishes. A walk in
+  Python looks at the clock every `CHECK_EVERY` rows and stops at
+  `SEARCH_BUDGET`, with a cursor to carry on from.
+- **The cursor is the last row passed, matched or not, and it always
+  advances.** A search stopped by its budget in a run of misses carries on
+  after them rather than reading them again, and a cursor naming rows that
+  have since been pruned still works, because it is compared as a value,
+  `(received, ingest_id)`, and never looked up. `test_search` prunes under
+  one.
+- **A continue is clamped to the cursor in Python as well as by the row value
+  in SQL.** The row value alone is correct, but SQLite then starts the scan at
+  the timeframe's edge and skips forward to the cursor inside the engine,
+  where the budget cannot stop it: 31.7 ms against 0.002 ms on 600,000 rows,
+  measured. `EXPLAIN QUERY PLAN` prints the same line either way, so no test
+  of the plan can see it, and `test_search` checks the bound `walk_sql` binds
+  instead.
+- **The cursor carries the timeframe its first page resolved.** `lo` and `hi`
+  go into it, a continue posts no `from`, `to` or `last`, and one that does is
+  refused. Resolved again, a "last hour" would slide on with the clock between
+  pages, and the reader paging back through it would be paging through a
+  window that moved.
+- **Every number in a cursor is bounded before anything uses it.** The cursor
+  is the collector's own and the page hands it back unread, but it is still
+  text off the wire. `_cursor` holds its times to `CURSOR_TIME_MAX`, its
+  ingest id and count to what SQLite stores and its day to its shape, and
+  tests each before anything converts or binds it. Unbounded, each one raised
+  further on, a time in `datetime` on Windows and an id at the SQLite bind,
+  and an exception on a request thread is swallowed: the browser sees a
+  dropped connection and no sentence. `CURSOR_TIME_MAX` is a day past the
+  year 3000 rather than at it because a To is local time, and the last minute
+  a box takes is after 1 January 3000 UTC anywhere west of UTC.
+- **A box names a whole minute.** A From is the start of the minute it names
+  and a To is through the end of its minute, `math.nextafter(t + 60.0, 0.0)`,
+  so the same minute in both boxes is that minute. The answer writes the To it
+  resolved back into its box as a minute, and while a To was read as the
+  first second of its minute, searching again from the boxes stopped at the
+  top of the current minute and missed every flow that had arrived since. A
+  browser run found it, not a test. `box_text` floors to the second for the
+  same round trip, since `fromtimestamp` rounds to the microsecond and would
+  carry the last instant of a minute into the next one.
+- **A typed year outside 1971 to 2999 is refused by the parsed year, before
+  the platform's clock is asked.** Windows cannot convert a local time before
+  1970 and its clock ends in the year 3000, where Linux converts both, so
+  without `FIRST_YEAR` and `LAST_YEAR` the same input was refused on one
+  platform and taken on the other. A span longer than the clock has run is
+  cut in `search_request` to one that starts before any flow could have
+  arrived, for the same reason.
+- **What a reader types is parsed in Python, and port 0 is a port.** Every
+  test of the port is `is not None`, and `_whole` refuses `true`, which
+  `isinstance(True, int)` would let through. The page sends a port as a number
+  only when it is digits and as the text otherwise, so that the collector is
+  what refuses it: `NaN` would go over the wire as null, which is no port, and
+  a typing mistake would search every port. `_address` strips an address,
+  insists on a string, since `ip_address` reads 5 as `0.0.0.5`, and writes it
+  back out through `ipaddress` in the spelling netflume decodes into, so
+  `2001:DB8::0001` finds `2001:db8::1`.
+- **The store indexes the address a row draws.** `FlowStore.write` puts
+  `flow_endpoints` in `src_addr` and `dst_addr` rather than the raw fields,
+  because an exporter that sends only post-NAT addresses has nothing under the
+  raw names, and the row, the filter and the tally all ask `flow_endpoints`.
+  It applies going forward and with no schema change, which `SCHEMA_VERSION`
+  rules out: rows such an exporter sent before it stay unfindable by address,
+  and the README says so.
+- **Rows are drawn on the receive thread, from what the record kept.**
+  `search_answer` draws each record with `row_cells` under the keys as they
+  are now, with its time from `_timestamp` and its names from `StoredNames`,
+  never from the resolver: what an address answers to today is not what it
+  answered to then, and asking would start a lookup for every address on a
+  page of history. A searched row takes no serial and goes in no ring, since
+  it was counted when it arrived and cannot be clicked, and `test_web_keys`
+  checks the live serials count on across a search. The day lines follow the
+  day the TIME cell prints, worked out once and handed to `row_cells` as
+  `when`, so a record with no `_timestamp` still sits under the day its cell
+  shows. The flags are the exception, coming from the database loaded now,
+  and `country_credit` puts that database's credit on every answer, since the
+  licence asks for it wherever the flags are shown.
+- **The drain sits beside the lookup drain, above the socket read, and asks
+  nothing but the queue.** Nobody watching is the ordinary state during a
+  search, since the search page holds no stream, and a pause holds live rows
+  and has none here to hold. A test of `bus.active` or of pause would leave
+  every search to wait out `SEARCH_WAIT`. A first draft had the drain below
+  the socket's timeout `continue`, and a search was drawn only once a
+  datagram arrived; `test_web_keys` searches with nobody watching and nothing
+  arriving.
+- **A draw that fails is answered and is not fatal.** `answer_search` catches
+  whatever `search_answer` raises, puts `SEARCH_UNREADABLE` on the job, which
+  the request thread answers as a 500, and only then prints the failure, as a
+  repr. A stored record is whatever an exporter sent and the store kept, and
+  the receive loop must not die for a search. The limit is worth saying
+  plainly: one stored record that cannot be drawn fails every page that
+  reaches it, and since the failure carries no cursor there is no getting
+  past it but a narrower timeframe.
+- **One search at a time, and every answer written in one place.**
+  `search_slot` is taken without waiting and outside the `try`, so a search
+  refused for being second never releases the first's slot, and it is given
+  back in a `finally` that covers writing the answer, since a browser that
+  has gone makes the write raise. `SEARCH_QUEUE_MAX` is two: one for the job
+  being drawn and one for a job whose request thread gave up waiting, which
+  the loop skips by `abandoned`. A store that cannot be read is a 500 with a
+  sentence and never an empty result, which would tell the reader there was
+  nothing to find. `_search_answer` writes every answer, refusals included,
+  and puts the columns and the zone on each, because the search page has no
+  greeting: a page that opened into a refusal would otherwise have no table
+  head and no words beside its timeframe.
+- **What both pages share is spliced in, not copied.** `web-shared.css` and
+  `web-shared.js` go into both pages at `SHARED_STYLE_MARK` and
+  `SHARED_SCRIPT_MARK` when `load_page` reads them, before `content_policy`
+  hashes the inline blocks, so each page is still one file and its policy
+  names the text a browser is handed. `splice` refuses a page unless each
+  marker is in it exactly once, and names the page, since there are two to be
+  wrong: a missing marker is a page with no converter and a doubled one a
+  page with two, and the browser says nothing about either. It replaces with
+  a function, so the backslashes all through the converter's pattern are
+  never read as a template. Each page has a policy of its own, since one
+  naming both pages' hashes would let either run the other's script. And the
+  search page's `BASE` is not the live page's: it answers at `.../search`
+  while the font and the route it posts to sit beside the live page, so it
+  takes `search` off the end of its own address. `test_web_server` checks
+  that each marker sits in the block it belongs in, and after `BASE`.
+
+The page appends each answer to its table in one fragment, so the table is
+laid out once per answer rather than once per row. That is the saving "One
+frame, one append" makes for the live page, and the search page needs no
+queue for it, since its rows arrive in one piece or not at all.
+
+Nothing in the suite runs the page, so it is a manual check too, against a
+store large enough that a search can run out of time. Open the search page
+with no live tab open and search, which is the case the drain's position is
+for. Send traffic and search from the boxes, with the To on the current
+minute, for a flow that has just arrived. Page with the button to the start of
+a large store, newest first and then oldest first, and watch the count carry
+on and the day lines fall where the TIME column changes day. Run with
+`--country` and check the flags and the credit at the foot of the page. Type
+an address that is not one and read the refusal under the table.
+
 ## Resuming a session
 
 `--resume` keeps the session in the flow store and picks it up at the next
@@ -1500,11 +1721,12 @@ that reading it there fails rather than going quiet.
 
 Hostnames come from reverse DNS, mDNS and NetBIOS, every one of which is a
 string a machine on this network chose. They reach the page inside flow cells
-and inside captured prose. `web.html` therefore builds every character through
-`textContent`, and its ANSI converter creates spans and fills them rather than
-assembling markup. `test_web_server` greps the shipped page for `innerHTML =`
-and its relatives, which is a blunt check that has the merit of failing the
-moment somebody reaches for the easy thing.
+and inside captured prose, and the search page inside the cells of stored
+rows. Both pages therefore build every character through `textContent`, and
+the ANSI converter they share from `web-shared.js` creates spans and fills
+them rather than assembling markup. `test_web_server` greps each page as it
+is served for `innerHTML =` and its relatives, which is a blunt check that has
+the merit of failing the moment somebody reaches for the easy thing.
 
 ## The terminal is shared state
 
