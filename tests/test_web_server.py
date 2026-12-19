@@ -1572,6 +1572,17 @@ try:
               porting is not None
               and re.search(r"\.length\s*<=\s*5", porting.group(1)) is not None,
               repr(porting and porting.group(1)))
+        # A continue posts what the first page sent, kept in `sent`, and
+        # reads no box: a box edited since would change the search halfway
+        # through its pages, under a cursor made for the old one.
+        carrying = re.search(r"function carryOn\(\) \{(.*?)\n  \}", sought,
+                             re.S)
+        read = [name for name in ("srcBox", "dstBox", "portBox", "fromBox",
+                                  "toBox", "orderBox", "port(", "address(")
+                if carrying is not None and name in carrying.group(1)]
+        check("a continue reads none of the boxes",
+              carrying is not None and not read,
+              repr((read, carrying and carrying.group(1))))
         # The boxes are written back from the answer to a new search and
         # never from a continue's, which overwrote a time being typed. Both
         # writes are inside the one block that asks, and there are no others.
@@ -1716,6 +1727,10 @@ try:
             return made
 
         not_ours = "that is not a cursor this collector gave"
+        # Counted rather than read off the queue, which the stand-in empties
+        # as fast as anything lands on it, so an empty queue afterwards says
+        # nothing about what went through it.
+        taken_before = len(taken)
         for name, payload, sentence in (
             ("a field it does not know", {"extra": 1},
              "that is not a search this collector takes"),
@@ -1797,7 +1812,8 @@ try:
               code == 400 and headers["Connection"] == "close",
               repr(dict(headers)))
         check("and nothing refused reached the receive loop",
-              drained.empty(), repr(list(drained.queue)))
+              len(taken) == taken_before and drained.empty(),
+              repr((len(taken) - taken_before, list(drained.queue))))
         code, answer = post_json("search", {"port": 443})
         check("a search after the refusals is answered",
               code == 200 and answer["rows"] == [2], repr(answer))
