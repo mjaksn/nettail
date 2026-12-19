@@ -2482,17 +2482,16 @@ def main():
             when = record.get("_timestamp")
             if when is None:
                 when = flow_timestamp(record, hdr)
-            cells = row_cells(record, hdr, args, StoredNames(record), scale,
-                              endpoint_width=WEB_ENDPOINT_WIDTH, when=when)
+            plain, cells = web_cells(record, hdr, StoredNames(record), when)
             drawn_on = search.day_of(when)
             if drawn_on != day:
                 rows.append({"day": search.day_text(drawn_on)})
                 day = drawn_on
             rows.append({
-                "cells": [for_web(unpad(painted)) for _plain, painted in cells],
+                "cells": cells,
                 "extra": [for_web(line) for line in extra_lines(record, args)],
             })
-            edge = cells[0][0].strip()
+            edge = plain[0].strip()
         shown = ask.shown + len(result.records)
         # A position of None is a walk that passed no row at all, which only
         # an exhausted one can be, and an exhausted one uses neither.
@@ -2843,6 +2842,25 @@ def main():
             },
         }
 
+    def web_cells(rec, hdr, names, when):
+        """One flow's cells as a browser draws them, with the plain text of each.
+
+        The one place a browser's row is built, live, replayed, scrolled back
+        to or searched for, so that every one of them is drawn at
+        `WEB_ENDPOINT_WIDTH`. Two copies of this call could drift apart, and
+        one that lost the width would draw at the terminal's and cut a long
+        name short with an ellipsis the live row never had. Only the names
+        and the time differ between callers: the resolver for a row going out
+        now and `StoredNames` for a searched one, and the time a stored row
+        prints. The plain half is for a caller that quotes a cell, as a
+        search's summary quotes the last row's time, and is returned as a list
+        of the plain cells, in the order the browser's are.
+        """
+        drawn = row_cells(rec, hdr, args, names, scale,
+                          endpoint_width=WEB_ENDPOINT_WIDTH, when=when)
+        return ([plain for plain, _painted in drawn],
+                [for_web(unpad(painted)) for _plain, painted in drawn])
+
     def web_flow(rec, hdr, record=None, n=None, when=None):
         """A flow as a browser needs it: the cells to draw, and the record.
 
@@ -2876,10 +2894,7 @@ def main():
         else:
             serial = n
         return {
-            "cells": [for_web(unpad(painted)) for _plain, painted
-                      in row_cells(rec, hdr, args, resolver, scale,
-                                   endpoint_width=WEB_ENDPOINT_WIDTH,
-                                   when=when)],
+            "cells": web_cells(rec, hdr, resolver, when)[1],
             # What the p and v keys write under the row. Finished and
             # painted by the same function the terminal prints, so that the
             # two views cannot come to disagree about what a hardware address

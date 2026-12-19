@@ -1300,6 +1300,32 @@ check("a search consumes no serial: the live flows after it count on",
       [f["n"] for f in drawn["flows"]] == [1, 2, 3, 4],
       ascii([f["n"] for f in drawn["flows"]]))
 
+# A name too long for the terminal's endpoint column and short enough for the
+# browser's. A searched row is drawn at the browser's width, as the live row
+# is, so the whole name is there in both rather than cut with an ellipsis in
+# one of them. One label, since a name is drawn up to its first dot.
+long_name = "the-office-printer-on-the-second-floor-by-the-door"
+long_dir = tempfile.mkdtemp(prefix="nettail-search-wide-")
+long_store = os.path.join(long_dir, "flows.sqlite3")
+long_hosts = os.path.join(long_dir, "hosts")
+with open(long_hosts, "w", encoding="utf-8") as handle:
+    handle.write("192.0.2.10 %s\n" % long_name)
+long_argv = ["--flow-store", long_store, "--hosts", long_hosts]
+long_live = run([], [doc_packet(0)], argv=long_argv)
+long_found = search.run(long_store, oldest.query)
+wide_job = web.SearchJob(oldest, long_found)
+run([], [], argv=long_argv, searches=[(1, wide_job)])
+live_ends = [f["cells"][3] for f in long_live["flows"]]
+searched_ends = [cells[3] for cells in cells_of(reply_of(wide_job))]
+check("a searched row's endpoint cell is the live row's",
+      len(live_ends) == 2 and searched_ends == live_ends,
+      ascii((searched_ends, live_ends)))
+check("with the whole name in it, not one cut short",
+      searched_ends and long_name in plain(searched_ends[0])
+      and "\u2026" not in plain(searched_ends[0])
+      and len(plain(searched_ends[0]).strip()) > ENDPOINT_WIDTH,
+      ascii(searched_ends[:1]))
+
 day = search.day_of(oldest_found.records[0]["_timestamp"])
 check("the first row is the day line", answer and answer["rows"][0]
       == {"day": search.day_text(day)}, ascii(answer and answer["rows"][:1]))
