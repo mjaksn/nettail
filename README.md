@@ -1392,11 +1392,13 @@ five seconds at most. One that runs out of time says how far it got and offers
 **Keep searching**; one that fills its page offers **Older** or **Newer**,
 whichever way the order runs; and one that found everything says so. Carried
 on, a search counts on from the rows already shown and puts the next ones
-under them:
+under them. Here are the lines four pages of one search ended with, newest
+first, each with the button it offered:
 
 ```
-500 flows shown, the oldest at 09:12:44.031.
-1,204 flows so far. Searched back to those that arrived by 08:41 on 17 December.
+500 flows shown, the oldest at 09:12:44.031.    [Older]
+1,000 flows shown, the oldest at 08:57:03.418.    [Older]
+1,204 flows so far. Searched back to those that arrived by 08:41 on 17 December.    [Keep searching]
 1,377 flows. That is every match.
 ```
 

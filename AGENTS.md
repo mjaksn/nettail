@@ -200,20 +200,21 @@ test:
   the gap in front of it. `HEADER_LINE` is built from it, so is
   `ENDPOINT_INDENT`, and so is the table head the browser draws, which arrives
   over the wire rather than being written down again in either page: in the
-  `hello` event for the live page and in every answer for the search page,
-  both built by `web_columns`, so that the two cannot drift a column apart.
-  `test_web_keys` and `test_web_server` both hold what it builds to the list
-  the greeting carried before it moved there, byte for byte. The widths travel
-  with it and are what each page's `colgroup` is built from, a character count
-  being a width on the page because the font is monospace. `FLAGS` is the one
-  column `COLUMNS` gives no width, since a terminal has nothing to pad it
-  against, and `FLAGS_WIDTH` fills that in for the table by asking netflume
-  how long the string it produces is rather than counting it off a screen.
-  The same goes for the buttons, which come from `KEYS` by the same route.
-  **The page hardcodes nothing the terminal already names**, and that is the
-  rule to hold: a second list of columns or keys living in the HTML is a
-  second thing to go stale, and nothing in the page would fail loudly when it
-  did. `test_web_server` greps the search page for a column name in quotes.
+  `hello` event for the live page and in every search answer past the door for
+  the search page, both built by `web_columns`, so that the two cannot drift a
+  column apart. `test_web_keys` and `test_web_server` both hold what it builds
+  to the list the greeting carried before it moved there, byte for byte. The
+  widths travel with it and are what each page's `colgroup` is built from, a
+  character count being a width on the page because the font is monospace.
+  `FLAGS` is the one column `COLUMNS` gives no width, since a terminal has
+  nothing to pad it against, and `FLAGS_WIDTH` fills that in for the table by
+  asking netflume how long the string it produces is rather than counting it
+  off a screen. The same goes for the buttons, which come from `KEYS` by the
+  same route. **The page hardcodes nothing the terminal already names**, and
+  that is the rule to hold: a second list of columns or keys living in the
+  HTML is a second thing to go stale, and nothing in the page would fail
+  loudly when it did. `test_web_server` greps the search page for a column
+  name in quotes.
 - **`row_cells` in `display.py`** builds one flow's cells once, plain and
   painted, and both views use them. A browser must never work a cell out for
   itself. It could not do it correctly in any case, since a service name is
@@ -654,41 +655,42 @@ Four things about it are easy to break.
 touches no collector state. Between them sits one rule that everything else is
 arranged around: **a request thread may read a feed queue and put a key, a
 question or a replay request on a queue, and that is the whole of its
-authority.** Everything that changes what the collector is doing, and
-everything that reads what it has counted or stored, happens on the receive
-thread, which drains the queues between datagrams: a key goes to the same
+authority.** Everything that changes what the collector is doing, everything
+that reads what it has counted, and every read of the flow store but a
+search's happens on the receive thread, which drains the queues between
+datagrams. A search reads the store on its own request thread, and that is the
+one amendment to the rule, set out two paragraphs down. A key goes to the same
 `Controls.handle` the terminal uses, a question about a flow goes to
 `detail.report`, which is written for being called there, and a replay is read
-out of the flow store, whose SQLite connection refuses every other thread.
-That last one was a request thread's job for a release, and it failed on every
-return from the background: the refusal came after the greeting, so the
-browser saw a stream that ended and retried it until it gave up. See "Asking
-about a flow" below. One addition is a tab's own subscription: subscribing,
-leaving and setting that subscription's filter all happen on the request
-thread, under the feed's lock, because they change what one browser is sent
-rather than what the collector is doing. See "Filtering new flows". Another is
-a refused `Origin`: `note_origin` puts the refusal on a bounded queue of its
-own, or counts it under a lock when that is full, without blocking, and the
-receive loop prints it through `cli.OriginReports`. That is a report rather
-than a request, and it is limited by time as well as by the queue, because
-the token it needs is also held by a watcher given a `--web-readonly` URL.
+out of the flow store through the collector's connection, which refuses every
+other thread. That last one was a request thread's job for a release, and it
+failed on every return from the background: the refusal came after the
+greeting, so the browser saw a stream that ended and retried it until it gave
+up. See "Asking about a flow" below. One addition is a tab's own subscription:
+subscribing, leaving and setting that subscription's filter all happen on the
+request thread, under the feed's lock, because they change what one browser is
+sent rather than what the collector is doing. See "Filtering new flows".
+Another is a refused `Origin`: `note_origin` puts the refusal on a bounded
+queue of its own, or counts it under a lock when that is full, without
+blocking, and the receive loop prints it through `cli.OriginReports`. That is
+a report rather than a request, and it is limited by time as well as by the
+queue, because the token it needs is also held by a watcher given a
+`--web-readonly` URL.
 
-The third is the one amendment to the rule itself: **a request thread may
-also read the flow store, through a read-only connection it opens for one
-search and closes after it.** A walk that may take seconds would otherwise
-hold the receive loop for as long. It is safe where the replay above was not
-because of three things together. The connection is the search's own rather
-than the collector's, so SQLite's refusal of other threads never comes into
-it. The store is in WAL mode, so a reader and the writer never block each
-other. And `search.connect` opens it from a URI saying `mode=ro`, so a search
-can neither write to the store nor create a file where it looked. A reader
-under WAL sees only committed rows, which is why a search runs up to
-`--flow-commit-every` seconds behind the flows. What still holds is the half
-of the rule that matters for what a reader sees: what a row looks like is
-decided on the receive thread, from the display settings and the size scale
-that only it may read, so the records a search found go there on a queue to
-be drawn and the rows come back. The request thread still reads nothing the
-collector has counted and prints nothing. See "Searching stored flows".
+The amendment: **a request thread may also read the flow store, through a
+read-only connection it opens for one search and closes after it.** A walk
+that may take seconds would otherwise hold the receive loop for as long. It
+is safe where the replay above was not because of three things together. The
+connection is the search's own rather than the collector's, so SQLite's
+refusal of other threads never comes into it. The store is in WAL mode, so a
+reader and the writer never block each other. And `search.connect` opens it
+from a URI saying `mode=ro`, so a search can neither write to the store nor
+create a file where it looked. A reader under WAL sees only committed rows,
+which is why a search runs up to `--flow-commit-every` seconds behind the
+flows. What a row looks like is still decided on the receive thread, from the
+display settings and the size scale that only it may read, so the records a
+search found go there on a queue to be drawn and the rows come back. See
+"Searching stored flows".
 
 Nine things about it are easy to break and quiet when broken.
 
@@ -1361,18 +1363,22 @@ Fifteen things about it are easy to break and quiet when broken.
   drawn fails every page that reaches it, and since the failure carries no
   cursor the way past it is a search that leaves it out, by a narrower
   timeframe or by an address or a port the record does not have.
-- **One search at a time, and every answer written in one place.**
-  `search_slot` is taken without waiting and outside the `try`, so a search
-  refused for being second never releases the first's slot, and it is given
-  back in a `finally` that covers writing the answer, since a browser that
-  has gone makes the write raise. `SEARCH_QUEUE_MAX` is two: one for the job
-  being drawn and one for a job whose request thread gave up waiting, which
-  the loop skips by `abandoned`. A store that cannot be read is a 500 with a
-  sentence and never an empty result, which would tell the reader there was
-  nothing to find. `_search_answer` writes every answer, refusals included,
-  and puts the columns and the zone on each, because the search page has no
-  greeting: a page that opened into a refusal would otherwise have no table
-  head and no words beside its timeframe.
+- **One search at a time, and every answer past the door written in one
+  place.** `search_slot` is taken without waiting and outside the `try`, so a
+  search refused for being second never releases the first's slot, and it is
+  given back in a `finally` that covers writing the answer, since a browser
+  that has gone makes the write raise. `SEARCH_QUEUE_MAX` is two: one for the
+  job being drawn and one for a job whose request thread gave up waiting,
+  which the loop skips by `abandoned`. A store that cannot be read is a 500
+  with a sentence and never an empty result, which would tell the reader there
+  was nothing to find. `_search_answer` writes every answer past the door,
+  refusals included, and puts the columns and the zone on each, because the
+  search page has no greeting: a page that opened into a refusal would
+  otherwise have no table head and no words beside its timeframe. The door is
+  the exception, and is `_refuse`'s plain text with neither: the 404 a wrong
+  token or Host gets, the Origin's 403, the 400 for a body whose length is
+  missing, unreadable or too large, and the 404 of a run with the store off.
+  The page shows each of those in the words it came in.
 - **What both pages share is spliced in, not copied.** `web-shared.css` and
   `web-shared.js` go into both pages at `SHARED_STYLE_MARK` and
   `SHARED_SCRIPT_MARK` when `load_page` reads them, before `content_policy`

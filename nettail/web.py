@@ -1156,9 +1156,9 @@ class _Handler(BaseHTTPRequestHandler):
 
     The page, the stream, the flags font, one key press, one question about a
     flow, one tab's filter, one ask for older stored flows, the search page,
-    one search of the stored flows, and a ping that says whether this
-    collector would take a stream. Matched exactly rather than by prefix, so
-    a path this does not name is a 404 and never a file on disk.
+    one search of the stored flows, and a ping that says whether this collector
+    would take a stream. Matched exactly rather than by prefix, so a path this
+    does not name is a 404 and never a file on disk.
     """
 
     # Named so that a response says as little about what is running as it can.
@@ -1852,13 +1852,18 @@ class _Handler(BaseHTTPRequestHandler):
         self._search_answer(200, answer, now)
 
     def _search_answer(self, code, answer, now):
-        """Every answer the search route gives, refusals and results alike.
+        """Every answer past the door, refusals and results alike.
 
-        Each one carries the columns and the zone, because the search page
-        has no greeting to learn them from: a page that opened into a refusal
-        still has a table head and words beside its timeframe. A refusal
-        closes the connection, as `_refuse` does, and a result is not kept,
-        since the store it describes is changing.
+        Each one carries the columns and the zone, because the search page has
+        no greeting to learn them from: a page that opened into a refusal
+        still has a table head and words beside its timeframe. The door is
+        answered by `_refuse` in plain text and carries neither: the 404 a
+        wrong token or Host gets, the Origin's 403, the 400 for a body whose
+        length is missing, unreadable or too large, and the 404 of a collector
+        with the store off, which has no search to describe. The page shows
+        those in the words they came in. A refusal closes the connection, as
+        `_refuse` does, and a result is not kept, since the store it describes
+        is changing.
         """
         answer = dict(answer)
         answer["columns"] = list(self.site.columns)

@@ -66,9 +66,10 @@ header a:hover { color: var(--accent); text-decoration: underline; }
 #zone { color: var(--ink-3); align-self: center; }
 
 main { flex: 1 1 auto; overflow: auto; }
-/* Fixed, from the widths every answer carries, for the reason the live
-   page's table is: a column settled before any row is read, rather than a
-   pass over every row each time one is added. Named by id, as there. */
+/* Fixed, from the widths every answer past the door carries, for the
+   reason the live page's table is: a column settled before any row is
+   read, rather than a pass over every row each time one is added. Named by
+   id, as there. */
 #flows { table-layout: fixed; }
 /* A day line spans the table and is the collector's own words, so it is
    drawn as prose is on the live page, a little apart from the rows. */
@@ -208,10 +209,10 @@ footer[hidden] { display: none; }
 
   // ---- the table -------------------------------------------------------
 
-  // The head and the colgroup, out of the widths every answer carries, as
-  // the live page builds them out of its greeting's. A width in characters
-  // is a width on the page, since the font is monospace, and the endpoint
-  // columns are left to share what remains.
+  // The head and the colgroup, out of the widths every answer past the door
+  // carries, as the live page builds them out of its greeting's. A width in
+  // characters is a width on the page, since the font is monospace, and the
+  // endpoint columns are left to share what remains.
   function buildHead(cols) {
     columns = cols;
     head.textContent = "";
@@ -386,8 +387,9 @@ footer[hidden] { display: none; }
   }
 
   function took(ok, answer, text, fresh) {
-    // The head and the zone come with every answer, refusals included, so a
-    // page that opened into a refusal still has both.
+    // The head and the zone come with every answer past the door, refusals
+    // included, so a page that opened into a refusal still has both. A
+    // refusal at the door is plain text and brings neither.
     if (answer && Array.isArray(answer.columns)
         && (fresh || !columns.length)) {
       buildHead(answer.columns);
