@@ -2236,6 +2236,9 @@ def main():
     # for the reason `shown_flows` below is: the receive loop writes it and it
     # is read in the same nested scope.
     port_told = [False]
+    # Whether a search's rows that could not be drawn have been reported. Once
+    # a run, as the port above is, for the reason written in `answer_search`.
+    draw_told = [False]
     # Refused origins on their way to stderr. The flag's value is the origin
     # the server holds, both having been through `web_url_arg`.
     origin_reports = OriginReports(public=args.web_url)
@@ -2533,11 +2536,19 @@ def main():
             # Room for one, and this is the only thing that puts there, so
             # this is a job somebody put twice. The first answer stands.
             pass
-        if failure is not None:
+        if failure is not None and not draw_told[0]:
             # Said after the reply rather than before it, so that the reader
             # waiting on the request thread has an answer whatever writing
             # to this terminal does. As a repr, which escapes anything a
             # record held that a terminal would take for a control sequence.
+            #
+            # Once a run, and the reply above is unchanged by it. The route
+            # is open to anybody holding the token, watchers given a
+            # --web-readonly URL included, and one record that will not draw
+            # fails every search that reaches it, so saying it per search
+            # would let anyone who can search write a line on this terminal
+            # as often as they cared to press the button.
+            draw_told[0] = True
             print(f"{C.YELLOW}a search's rows could not be drawn: "
                   f"{failure!r}{C.RESET}", file=sys.stderr)
 

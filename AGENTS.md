@@ -1351,11 +1351,16 @@ Fifteen things about it are easy to break and quiet when broken.
 - **A draw that fails is answered and is not fatal.** `answer_search` catches
   whatever `search_answer` raises, puts `SEARCH_UNREADABLE` on the job, which
   the request thread answers as a 500, and only then prints the failure, as a
-  repr. A stored record is whatever an exporter sent and the store kept, and
-  the receive loop must not die for a search. The limit is worth saying
-  plainly: one stored record that cannot be drawn fails every page that
-  reaches it, and since the failure carries no cursor there is no getting
-  past it but a narrower timeframe.
+  repr, the first time in a run and never again. A stored record is whatever
+  an exporter sent and the store kept, and the receive loop must not die for a
+  search. Printed once because the route is open to anybody with the token,
+  `--web-readonly` watchers included, and every search that reaches the record
+  fails again: printed each time, a reader pressing the button would be
+  writing lines on the terminal, which is why `port_told` says its notice
+  once. The limit is worth saying plainly: one stored record that cannot be
+  drawn fails every page that reaches it, and since the failure carries no
+  cursor the way past it is a search that leaves it out, by a narrower
+  timeframe or by an address or a port the record does not have.
 - **One search at a time, and every answer written in one place.**
   `search_slot` is taken without waiting and outside the `try`, so a search
   refused for being second never releases the first's slot, and it is given

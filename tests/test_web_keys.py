@@ -1366,10 +1366,14 @@ after_job = web.SearchJob(newest, found([dict(OLD_V5)], Position(T, 1)))
 # goes under the day its TIME cell prints, never the day it arrived.
 LONG = dict(OLD_V5, _timestamp=T - 86400)
 long_job = web.SearchJob(newest, found([LONG], Position(T, 1)))
+# The same record searched again, which a reader paging or a watcher given a
+# --web-readonly URL can do as often as they like.
+broken_again_job = web.SearchJob(newest, found([BROKEN], Position(T, 1)))
 unwatched = run([], [], watching=False,
                 searches=[(1, old_v5_job), (2, same_day_job),
                           (3, abandoned_job), (4, bare_job), (5, broken_job),
-                          (6, after_job), (7, long_job)])
+                          (6, after_job), (7, long_job),
+                          (8, broken_again_job)])
 check("nobody was on the stream while the searches waited",
       unwatched.get("watched_while_searching") is False,
       ascii(unwatched.get("watched_while_searching")))
@@ -1418,6 +1422,11 @@ check("a record that will not draw is answered with the failure",
       reply_of(broken_job) == {"error": web.SEARCH_UNREADABLE})
 check("and said on the terminal", "could not be drawn" in plain(unwatched["err"]),
       ascii(plain(unwatched["err"])[-300:]))
+check("a second search over it is answered with the failure too",
+      reply_of(broken_again_job) == {"error": web.SEARCH_UNREADABLE})
+check("but the terminal is told once a run, not once a search",
+      plain(unwatched["err"]).count("could not be drawn") == 1,
+      ascii(plain(unwatched["err"])[-600:]))
 check("and the loop carries on, answering the search after it",
       flow_rows(reply_of(after_job)) != [])
 
