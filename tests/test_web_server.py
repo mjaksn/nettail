@@ -1562,6 +1562,15 @@ try:
                                        "collector time") if words in sought]
         check("and writes none of the collector's sentences",
               code == 200 and not written, repr(written))
+        # A run of digits long enough becomes Infinity as a number, which
+        # goes over the wire as null and searched every port. Only five
+        # digits or fewer are sent as a number; anything longer goes as its
+        # text, for the collector to refuse in its own words.
+        porting = re.search(r"function port\(\) \{(.*?)\n  \}", sought, re.S)
+        check("the page sends a port of more than five digits as its text",
+              porting is not None
+              and re.search(r"\.length\s*<=\s*5", porting.group(1)) is not None,
+              repr(porting and porting.group(1)))
         # The boxes are written back from the answer to a new search and
         # never from a continue's, which overwrote a time being typed. Both
         # writes are inside the one block that asks, and there are no others.

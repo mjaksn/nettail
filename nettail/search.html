@@ -282,16 +282,19 @@ footer[hidden] { display: none; }
     return box.value.trim() === "" ? undefined : box.value;
   }
 
-  // The port as a number when it is digits, so that the collector is sent
-  // what it takes, and as the text otherwise, so that the collector is what
-  // refuses it and says why. Never a number made of anything else: NaN goes
-  // over the wire as null, which means no port at all, and a search of every
-  // port would be the answer to a typing mistake. Tested against the empty
-  // string rather than for truth, since port 0 is a port.
+  // The port as a number when it is at most five digits, so that the
+  // collector is sent what it takes, and as the text otherwise, so that the
+  // collector is what refuses it and says why. Never a number made of
+  // anything else: NaN goes over the wire as null, which means no port at
+  // all, and a search of every port would be the answer to a typing mistake.
+  // Digits alone are not enough to make a number safe. A few hundred of them
+  // are Infinity, which goes over the wire as null too, and no port has more
+  // than five. Tested against the empty string rather than for truth, since
+  // port 0 is a port.
   function port() {
     var text = portBox.value.trim();
     if (text === "") { return undefined; }
-    return /^[0-9]+$/.test(text) ? Number(text) : text;
+    return /^[0-9]+$/.test(text) && text.length <= 5 ? Number(text) : text;
   }
 
   function setBusy(now) {

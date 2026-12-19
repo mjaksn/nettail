@@ -1306,9 +1306,10 @@ Fifteen things about it are easy to break and quiet when broken.
 - **What a reader types is parsed in Python, and port 0 is a port.** Every
   test of the port is `is not None`, and `_whole` refuses `true`, which
   `isinstance(True, int)` would let through. The page sends a port as a number
-  only when it is digits and as the text otherwise, so that the collector is
-  what refuses it: `NaN` would go over the wire as null, which is no port, and
-  a typing mistake would search every port. `_address` strips an address,
+  only when it is five digits or fewer and as the text otherwise, so that the
+  collector is what refuses it: `NaN` would go over the wire as null, which is
+  no port, and so would `Infinity`, which a few hundred digits become, and a
+  typing mistake would search every port. `_address` strips an address,
   insists on a string, since `ip_address` reads 5 as `0.0.0.5`, and writes it
   back out through `ipaddress` in the spelling netflume decodes into, so
   `2001:DB8::0001` finds `2001:db8::1`.
