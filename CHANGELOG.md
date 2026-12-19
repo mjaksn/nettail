@@ -11,6 +11,34 @@ but it is a program rather than a library, and the names inside it may move
 without that being a breaking change. `--json` output is the part meant to be
 parsed, and it is treated as public.
 
+## [0.23.0] - 2026-12-18
+
+### Added
+
+- **A search page for the stored flows.** With a flow store, a **Search**
+  link in the browser view's top bar opens a second page that searches the
+  stored flows by source address, destination address, port and timeframe.
+  Source and destination each match their own side of a flow, and a port
+  matches either end. The timeframe is read in the collector's time zone and
+  matched on arrival, and a minute typed into To includes the whole of that
+  minute. Answers come 500 rows at a time, newest or oldest first, with a
+  line for each day, and a search that runs for five seconds stops, says how
+  far it got and can be carried on. Rows show the names stored with the flow
+  rather than today's. The page works under `--web-readonly`, does not count
+  toward the four browsers, and with `--flow-store off` there is no link and
+  the page says the collector keeps no flow history.
+
+### Fixed
+
+- **A NetFlow v5 or v9 row more than a day old showed its export time** when
+  it was replayed to a returning tab or scrolled back to. A stored row now
+  shows the time stored with it.
+- **A flow an exporter sent with only post-NAT addresses was stored without
+  an address to find it by, and without its names or countries.** The store
+  now indexes the addresses the row draws, and `--json` carries `src_host`,
+  `dst_host`, `src_country` and `dst_country` for such a flow as it does for
+  any other. Flows stored before this release keep the old shape.
+
 ## [0.22.0] - 2026-11-16
 
 ### Added
@@ -1372,6 +1400,7 @@ console: the part that decides what a flow should look like on a terminal.
   reminder line under the startup banner can be a pointer rather than a
   two-hundred-character list that wrapped and then scrolled away.
 
+[0.23.0]: https://github.com/mjaksn/nettail/releases/tag/v0.23.0
 [0.22.0]: https://github.com/mjaksn/nettail/releases/tag/v0.22.0
 [0.21.0]: https://github.com/mjaksn/nettail/releases/tag/v0.21.0
 [0.20.1]: https://github.com/mjaksn/nettail/releases/tag/v0.20.1
