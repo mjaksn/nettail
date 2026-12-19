@@ -206,7 +206,8 @@ INGEST_ID_MAX = 2 ** 63 - 1
 # A day past the year rather than the year's end, because the bound a first
 # page resolved comes back in its cursor, and a To box is read in local time.
 # Its last minute, 2999-12-31T23:59, is after 1 January 3000 UTC anywhere west
-# of UTC, by up to twelve hours, which is 32503723140 at the most. Held to the
+# of UTC, by up to twelve hours, and a To is read as the end of its minute, so
+# the latest bound a box resolves to is just under 32503723200. Held to the
 # year's end, the first page took it and its continue was refused. A day on
 # is clear of every zone and still well inside what Windows converts.
 CURSOR_TIME_MAX = 32503766400

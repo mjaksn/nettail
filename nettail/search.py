@@ -32,6 +32,7 @@ in and the one the page says it is using.
 
 import datetime
 import json
+import math
 import os
 import pathlib
 import re
@@ -227,12 +228,23 @@ def timeframe(frm, to, last, now):
     with no To is not an error: it asks a question whose answer is none, and
     gets a range that holds nothing. Only two times the reader typed can
     disagree.
+
+    A From is the start of the minute it names and a To is the end of its
+    minute, the last instant before the next one begins, since the upper
+    bound is inclusive. A time written to the minute means the whole minute
+    to anybody reading it, and read as its first second a To left out every
+    flow that arrived in the rest of that minute: a page that wrote the To it
+    resolved back into its box, and was searched again from the boxes, then
+    missed everything the reader had just seen arrive. Read this way the box
+    round-trips, since `box_text` of the instant is the minute that was
+    typed, and the same minute in both boxes is that minute rather than a
+    window holding nothing.
     """
     lo = hi = None
     if frm is not None:
         lo = _local_time(frm)
     if to is not None:
-        hi = _local_time(to)
+        hi = math.nextafter(_local_time(to) + 60.0, 0.0)
     if last is not None:
         if frm is not None or to is not None:
             raise ValueError("a span and a From or To cannot both be given")
@@ -248,8 +260,15 @@ def timeframe(frm, to, last, now):
 
 
 def box_text(when):
-    """`when` as a `datetime-local` input writes it, in local time."""
-    return datetime.datetime.fromtimestamp(when).strftime("%Y-%m-%dT%H:%M")
+    """`when` as a `datetime-local` input writes it, in local time.
+
+    Floored to the second before it is converted, because `fromtimestamp`
+    rounds to the nearest microsecond, and the last instant of a minute,
+    which is what a To resolves to, would otherwise round up into the next
+    minute and come back in the box a minute later than it was typed.
+    """
+    whole = datetime.datetime.fromtimestamp(math.floor(when))
+    return whole.strftime("%Y-%m-%dT%H:%M")
 
 
 def zone_text(now):

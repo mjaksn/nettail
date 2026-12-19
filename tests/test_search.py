@@ -2,6 +2,7 @@
 """
 
 import datetime
+import math
 import os
 import re
 import sqlite3
@@ -271,9 +272,41 @@ check("no bounds gives zero and now",
       search.timeframe(None, None, None, NOW) == (0.0, NOW))
 check("a span of an hour ends now",
       search.timeframe(None, None, 3600, NOW) == (NOW - 3600, NOW))
-check("a From and To are read as local time",
+check("a From and To are read as local time, To through its minute",
       search.timeframe("2026-12-18T10:00", "2026-12-18T11:30", None, NOW)
-      == (local("2026-12-18T10:00"), local("2026-12-18T11:30")))
+      == (local("2026-12-18T10:00"),
+          math.nextafter(local("2026-12-18T11:30") + 60.0, 0.0)))
+
+# A To box means through the end of the minute it names, since a time written
+# to the minute means the whole minute to anybody reading it. Read as its
+# first second, a To written back by an answer left out every flow that
+# arrived in the rest of that minute, which on a page just opened was every
+# flow the reader had just seen.
+minute = "2026-12-18T11:30"
+start = local(minute)
+_lo, through = search.timeframe(None, minute, None, NOW)
+check("a typed To is the last instant of its minute",
+      start + 59.999 <= through < start + 60.0, repr(through - start))
+check("and reads back as the minute that was typed",
+      search.box_text(through) == minute, search.box_text(through))
+check("a typed From is still the start of its minute",
+      search.timeframe(minute, None, None, NOW)[0] == start)
+same = search.timeframe(minute, minute, None, NOW)
+check("the same minute in From and To is a window just under a minute wide",
+      59.999 <= same[1] - same[0] < 60.0, repr(same))
+minute_store = os.path.join(work, "minute.sqlite3")
+mw = store.FlowStore(minute_store, retention_days=7)
+inside = put(mw, A, B, 1, 2, start + 30.0)
+outside = put(mw, A, B, 1, 2, start + 60.0)
+mw.flush()
+mw.close()
+lo, hi = search.timeframe(None, minute, None, NOW)
+got = [r["_ingest_id"] for r in search.run(
+    minute_store, q(lo=lo, hi=hi)).records]
+check("a To of a minute finds a flow that arrived halfway through it",
+      inside in got, repr(got))
+check("and not one that arrived at the start of the next",
+      outside not in got, repr(got))
 future = search.timeframe("2027-06-01T00:00", None, None, NOW)
 check("a From in the future returns without raising", future[0] > NOW)
 check("and a search over it finds nothing",

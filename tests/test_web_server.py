@@ -6,6 +6,7 @@ it with `urllib`. Every read carries a timeout and every server is stopped in a
 on nine of them.
 """
 import base64
+import datetime
 import hashlib
 import ipaddress
 import json
@@ -1605,6 +1606,18 @@ try:
               code == 200 and answer["rows"] == [1]
               and taken[-1].ask.query.port == 0
               and taken[-1].result.records[0]["dst_port"] == 0, repr(answer))
+        # A To box means through the end of its minute, and the answer
+        # writes the same minute back into the box, so a page searching
+        # again from its boxes asks for what it asked for the first time.
+        posted_to = "2026-12-18T11:30"
+        code, answer = post_json("search", {"to": posted_to})
+        start = datetime.datetime.fromisoformat(posted_to).timestamp()
+        check("a posted To is searched through the end of its minute",
+              code == 200 and start + 59.999 <= taken[-1].ask.query.hi
+              < start + 60.0, repr(taken[-1].ask.query.hi - start))
+        check("and the answer writes back the minute that was posted",
+              code == 200 and answer.get("to") == posted_to,
+              repr(answer.get("to")))
         code, answer = post_json("search", {"order": "oldest",
                                             "dst": "198.51.100.1"})
         check("an order and a destination reach the query",
