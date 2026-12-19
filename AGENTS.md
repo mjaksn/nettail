@@ -1152,11 +1152,16 @@ Seven things about it are easy to break.
   ask starts from what is actually there. `filterTook` does the same on a
   change of term, drops the ask in flight, whose answer was made under the
   old one, and takes the start line off the page, since the new term's older
-  rows would otherwise go on above it; `clearTable` does both. A store that could not be read
-  answers with `failed` rather than an empty answer, because an empty answer
-  with `more` false is the start of the history and the page would write
-  the line saying so on an I/O error; the cursor stays and the next scroll
-  asks again.
+  rows would otherwise go on above it; `clearTable` does both. A store that
+  could not be read answers with `failed` rather than an empty answer,
+  because an empty answer with `more` false is the start of the history and
+  the page would write the line saying so on an I/O error; the cursor stays
+  and the next scroll asks again. A row that will not read is the other way
+  round: it is passed over, the cursor goes past it, and the terminal is told
+  once a run, by `passed_over`, which a replay uses too. A read that stopped
+  at it would stop at it on every scroll and every reconnect, and one that
+  let it raise stopped the collector, which is what a tab back from the
+  background used to do.
 - **While the reader is up in the history, the newest rows go, not the
   oldest.** The bound is the same `MAX_ROWS`; what changes is which end
   `keep` takes from. With Follow off the oldest rows are the ones being read,
