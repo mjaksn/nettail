@@ -233,9 +233,9 @@ def timeframe(frm, to, last, now):
     minute, the last instant before the next one begins, since the upper
     bound is inclusive. A time written to the minute means the whole minute
     to anybody reading it, and read as its first second a To left out every
-    flow that arrived in the rest of that minute: a page that wrote the To it
-    resolved back into its box, and was searched again from the boxes, then
-    missed everything the reader had just seen arrive. Read this way the box
+    flow that arrived in the rest of that minute: a page that wrote a typed To
+    back into its box, and was searched again from the boxes, then missed
+    everything the reader had just seen arrive. Read this way the box
     round-trips, since `box_text` of the instant is the minute that was
     typed, and the same minute in both boxes is that minute rather than a
     window holding nothing.

@@ -53,6 +53,19 @@ def v5_packet(seq, count=2):
     return pkt
 
 
+# v5_packet's datagram with documentation addresses, for the runs that name an
+# address (a hosts file has to) or that should not carry a real one.
+def doc_packet(seq, count=2):
+    pkt = V5_HDR.pack(5, count, 100000, int(time.time()), 0, seq, 0, 0, 0)
+    for i in range(count):
+        pkt += V5_REC.pack(
+            bytes([192, 0, 2, 10 + i]), bytes([198, 51, 100, 9]),
+            bytes([192, 0, 2, 1]),
+            1, 2, 12, 1500, 90000, 100000, 51000 + i, 443, 0,
+            0x18, 6, 0, 0, 0, 24, 24, 0)
+    return pkt
+
+
 # -- what a browser is allowed to press ---------------------------------
 
 listed = {key for key, _doc in KEYS}
@@ -896,7 +909,7 @@ own_store = os.path.join(tempfile.mkdtemp(prefix="nettail-history-"),
 seed = FlowStore(own_store, 14)
 seed.write(OLD_V5)
 seed.close()
-result = run([], [v5_packet(n) for n in (0, 2, 4, 6)], gap=(2, 4), settle=0.6,
+result = run([], [doc_packet(n) for n in (0, 2, 4, 6)], gap=(2, 4), settle=0.6,
              argv=["--flow-store", own_store], restore_after=lambda seen: 3,
              history_before=2)
 older = [p for k, p in result["events"] if k == "history"]
@@ -1198,20 +1211,6 @@ check("and greets a browser as a run that resumed nothing",
 # writes the sentence under the table and puts the answer on the job's reply.
 # What a row looks like is decided there and nowhere else, which the n key
 # below is what shows.
-#
-# The packets here are v5_packet's with documentation addresses, because a
-# hosts file has to name one of them.
-
-
-def doc_packet(seq, count=2):
-    pkt = V5_HDR.pack(5, count, 100000, int(time.time()), 0, seq, 0, 0, 0)
-    for i in range(count):
-        pkt += V5_REC.pack(
-            bytes([192, 0, 2, 10 + i]), bytes([198, 51, 100, 9]),
-            bytes([192, 0, 2, 1]),
-            1, 2, 12, 1500, 90000, 100000, 51000 + i, 443, 0,
-            0x18, 6, 0, 0, 0, 24, 24, 0)
-    return pkt
 
 
 def reply_of(job):

@@ -650,7 +650,8 @@ Four things about it are easy to break.
   the replay and scroll-back runs in `test_web_keys` do.
 
 ## The web interface
- `feed.py` is the bus and knows nothing about HTTP; `web.py` is the server and
+
+`feed.py` is the bus and knows nothing about HTTP; `web.py` is the server and
 touches no collector state. Between them sits one rule that everything else is
 arranged around: **a request thread may read a feed queue and put a key, a
 question or a replay request on a queue, and that is the whole of its

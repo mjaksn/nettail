@@ -166,7 +166,7 @@ check("a continue after a prune does not raise and is exhausted",
 nat_path = os.path.join(work, "nat.sqlite3")
 nat_writer = store.FlowStore(nat_path, retention_days=7)
 nat_id = nat_writer.write({
-    "_received": 1000.0, "_timestamp": 1000.0, "_exporter": "10.0.0.1",
+    "_received": 1000.0, "_timestamp": 1000.0, "_exporter": "192.0.2.254",
     "_version": 10, "post_nat_src_addr": A, "post_nat_dst_addr": B,
     "src_port": 40000, "dst_port": 443, "proto": 6, "octets": 100,
     "packets": 1})
