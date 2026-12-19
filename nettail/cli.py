@@ -13,6 +13,7 @@ import sqlite3
 import sys
 import textwrap
 import time
+import traceback
 from collections import Counter
 
 from lanname import MODE_DESC, Resolver
@@ -167,7 +168,7 @@ def flow_record(rec, hdr, resolver):
     # addresses has nothing under the raw names, and asked by those, such a
     # flow was kept with no name and no country, so its searched row showed
     # addresses where its live row had shown names.
-    src, dst = flow_endpoints(rec)
+    #
     # The countries are the two letter code rather than the flag the display
     # draws. This is the half of the interface meant to be parsed, and a
     # parser wants the fact rather than a picture of it; a reader who wants
@@ -176,12 +177,33 @@ def flow_record(rec, hdr, resolver):
     # database, no country marking asked for, or an address the database had
     # no answer to. Written through `ADDED_FIELDS` so that the v key's line
     # leaves out exactly what was added here.
+    src, dst = flow_endpoints(rec)
     added = (resolver.lookup(src), resolver.lookup(dst),
              country.country_of(src), country.country_of(dst))
     for key, value in zip(ADDED_FIELDS, added, strict=True):
         if value:
             out[key] = value
     return out
+
+
+def _no_constant(name):
+    """Refuse `NaN` and `Infinity`, which a browser's `JSON.parse` refuses."""
+    raise ValueError(f"{name} is not JSON")
+
+
+def stored_record(raw, ingest_id):
+    """One stored row's record, decoded strictly, with its ingest id beside it.
+
+    Strictly because `json.loads` takes `NaN` and `Infinity` and writes them
+    back out again, and a browser's `JSON.parse` takes neither: a row holding
+    one drew perfectly and then broke the whole event it rode in, every other
+    row of that replay or scroll back with it. The collector never writes
+    either, so a row that has one was damaged, and is refused here with the
+    rest of that kind.
+    """
+    record = json.loads(raw, parse_constant=_no_constant)
+    record["_ingest_id"] = ingest_id
+    return record
 
 
 def stored_header(record):
@@ -2330,7 +2352,7 @@ def main():
     web = None
     web_url = None
     web_warnings = []
-    def passed_over(exc):
+    def passed_over(exc, ingest_id):
         """Say once a run that a stored row was skipped for want of reading it.
 
         A replay and a scroll back both read rows on this thread, which is the
@@ -2341,11 +2363,20 @@ def main():
         than failing the whole read, since a replay that stopped at a bad row
         would stop at it on every reconnect. As a repr, for the reason
         `answer_search` gives.
+
+        The line names the row, so that it can be found and taken out, and
+        the place that raised, which is what tells a damaged row from a fault
+        in this program: the guard catches everything, and a draw that every
+        stored row fails would otherwise read as a store with nothing in it.
         """
-        if not stored_told[0]:
-            stored_told[0] = True
-            print(f"{C.YELLOW}a stored flow could not be read and was "
-                  f"skipped: {exc!r}{C.RESET}", file=sys.stderr)
+        if stored_told[0]:
+            return
+        stored_told[0] = True
+        frames = traceback.extract_tb(exc.__traceback__)
+        where = (f" at {os.path.basename(frames[-1].filename)}:"
+                 f"{frames[-1].lineno}" if frames else "")
+        print(f"{C.YELLOW}stored flow {ingest_id} could not be read and was "
+              f"skipped: {exc!r}{where}{C.RESET}", file=sys.stderr)
 
     def stored_since(after_ingest, term):
         """The stored rows after this id, as the browser needs them.
@@ -2368,14 +2399,13 @@ def main():
         number = max(flow_serial[0], after_ingest)
         for row in flow_store.since(after_ingest, limit=HISTORY_SCAN):
             try:
-                record = json.loads(row["record_json"])
-                record["_ingest_id"] = row["ingest_id"]
+                record = stored_record(row["record_json"], row["ingest_id"])
                 if folded is not None and folded not in {
                         t.casefold() for t in filter_terms(record, resolver)}:
                     continue
                 flow = stored_flow(record, number=number + 1)
             except Exception as exc:  # passed over, said, and never fatal
-                passed_over(exc)
+                passed_over(exc, row["ingest_id"])
                 continue
             number += 1
             flows.append(flow)
@@ -2417,12 +2447,14 @@ def main():
 
         Walks the store backwards from `before` in chunks, newest first, and
         stops at `HISTORY_ROWS` matches or `HISTORY_SCAN` rows read, whichever
-        is first. The filter is applied here for the reason the live one is,
-        with the same terms `publish_flow` matches on: a service name and a
-        hostname are what this machine calls them and are not in the file.
-        The oldest row the walk reached goes back as the next cursor, so a
-        filtered walk that found nothing still makes progress, and `more`
-        says whether there is anything older to walk into at all.
+        is first. A row that will not read is passed over as a replay passes
+        over it, so the page can be sent fewer rows than matched, and the
+        cursor still goes past it. The filter is applied here for the reason
+        the live one is, with the same terms `publish_flow` matches on: a
+        service name and a hostname are what this machine calls them and are
+        not in the file. The oldest row the walk reached goes back as the next
+        cursor, so a filtered walk that found nothing still makes progress,
+        and `more` says whether there is anything older to walk into at all.
 
         The rows are numbered on from the serial the live ones are, in the
         order the page will show them, and are not put in the details ring:
@@ -2446,14 +2478,14 @@ def main():
                 scanned += 1
                 cursor = row["ingest_id"]
                 try:
-                    record = json.loads(row["record_json"])
-                    record["_ingest_id"] = row["ingest_id"]
+                    record = stored_record(row["record_json"],
+                                           row["ingest_id"])
                     if folded is not None and folded not in {
                             t.casefold()
                             for t in filter_terms(record, resolver)}:
                         continue
                 except Exception as exc:  # passed over, as in a replay
-                    passed_over(exc)
+                    passed_over(exc, row["ingest_id"])
                     continue
                 found.append(record)
         found.reverse()
@@ -2463,7 +2495,7 @@ def main():
             try:
                 flow = stored_flow(record, number=number + 1)
             except Exception as exc:  # passed over, as in a replay
-                passed_over(exc)
+                passed_over(exc, record["_ingest_id"])
                 continue
             number += 1
             flows.append(flow)

@@ -925,18 +925,25 @@ check("and not the time its datagram was exported",
       not plain(first).startswith(
           datetime.fromtimestamp(T).strftime("%H:%M:%S")), repr(first))
 
-# A stored row that will not decode, or decodes into something that will not
-# draw, is skipped by a replay and by a scroll back, and said once a run. Both
-# used to raise out of the receive loop, which has no handler for either, so a
-# tab back from the background was enough to stop the collector. The rows are
-# damaged by hand, since the collector writes every record itself: row 1 is
-# cut short, and row 2's protocol is a list, which `row_cells` cannot look up.
-# Row 3 is sound. The replay reads from the start and the scroll up from row 4,
-# so each path meets both.
+# A stored row that will not read is skipped by a replay and by a scroll back,
+# and said once a run. Each used to raise out of the receive loop, which has no
+# handler for it, so a tab back from the background was enough to stop the
+# collector. The rows are damaged by hand, since the collector writes every
+# record itself, one way each:
+#   1  cut short, so it does not decode
+#   2  a protocol that is a list, which neither `row_cells` nor the filter's
+#      service lookup can take
+#   3  a byte that is not UTF-8, which SQLite refused for the whole query
+#      when the column was read as text
+#   4  a NaN, which decodes and draws and then breaks the page's JSON.parse
+#      for every row of the batch it rides in
+#   5  sound
+# The replay reads from the start and the scroll up from row 6, so each path
+# meets all four.
 damaged_store = os.path.join(tempfile.mkdtemp(prefix="nettail-damaged-"),
                              "flows.sqlite3")
 seed = FlowStore(damaged_store, 14)
-for _ in range(3):
+for _ in range(5):
     seed.write(OLD_V5)
 seed.close()
 damage = sqlite3.connect(damaged_store)
@@ -944,32 +951,66 @@ damage.execute("UPDATE flows SET record_json = ? WHERE ingest_id = 1",
                (json.dumps(OLD_V5)[:20],))
 damage.execute("UPDATE flows SET record_json = ? WHERE ingest_id = 2",
                (json.dumps(dict(OLD_V5, proto=[6])),))
+damage.execute("UPDATE flows SET record_json = CAST(x'7b22ff22' AS TEXT) "
+               "WHERE ingest_id = 3")
+damage.execute("UPDATE flows SET record_json = ? WHERE ingest_id = 4",
+               (json.dumps(dict(OLD_V5, ie999=float("nan"))),))
 damage.commit()
 damage.close()
-try:
-    result = run([], [doc_packet(n) for n in (0, 2, 4, 6)], gap=(2, 4),
-                 settle=0.6, argv=["--flow-store", damaged_store],
-                 restore_after=lambda seen: 0, history_before=4)
-    stopped = None
-except Exception as exc:  # a check of its own rather than the suite's end
-    result, stopped = {"events": [], "err": ""}, exc
+
+
+def over_damage(**kwargs):
+    """One run over the damaged store, a crash being a check of its own."""
+    try:
+        return run([], [doc_packet(n) for n in (0, 2, 4, 6)], gap=(2, 4),
+                   settle=0.6, argv=["--flow-store", damaged_store],
+                   restore_after=lambda seen: 0, history_before=6,
+                   **kwargs), None
+    except Exception as exc:  # reported by the check, not the suite's end
+        return {"events": [], "err": "", "flows": []}, exc
+
+
+result, stopped = over_damage()
 check("a damaged stored row does not stop the collector", stopped is None,
       repr(stopped))
 replayed = restored(result)
 replay_ids = [f["record"]["_ingest_id"]
               for payload in replayed for f in payload["flows"]]
 check("a replay passes over the damaged rows and sends the sound one",
-      3 in replay_ids and 1 not in replay_ids and 2 not in replay_ids,
+      5 in replay_ids and not {1, 2, 3, 4} & set(replay_ids),
       repr(replay_ids))
 older = [p for k, p in result["events"] if k == "history"]
 check("and so does a scroll up, carrying its cursor past them",
       len(older) == 1
-      and [f["record"]["_ingest_id"] for f in older[0]["flows"]] == [3]
+      and [f["record"]["_ingest_id"] for f in older[0]["flows"]] == [5]
       and older[0]["before"] == 1 and older[0]["more"] is False,
       repr(older))
+# A row passed over takes no serial: the rows either side of it are numbered
+# one apart, and no serial is handed out twice across the replay, the scroll
+# up and the live rows.
+replay_ns = [f["n"] for payload in replayed for f in payload["flows"]]
+history_ns = [f["n"] for payload in older for f in payload["flows"]]
+every_n = replay_ns + history_ns + [f["n"] for f in result["flows"]]
+check("and the rows that are sent are numbered without a gap or a repeat",
+      replay_ns == list(range(replay_ns[0], replay_ns[0] + len(replay_ns)))
+      if replay_ns else False,
+      repr(replay_ns))
+check("with no serial handed out twice",
+      len(every_n) == len(set(every_n)), repr(every_n))
 check("and the terminal is told once, not once a row",
-      plain(result["err"]).count("stored flow could not be read") == 1,
+      plain(result["err"]).count("could not be read and was skipped") == 1,
       plain(result["err"])[-400:])
+check("naming the row, so that it can be found",
+      "stored flow 1 could not be read" in plain(result["err"]),
+      plain(result["err"])[-400:])
+# Under a filter the walk asks each row what it can be matched on before it
+# keeps it, which for row 2 raises too.
+result, stopped = over_damage(history_term="443")
+older = [p for k, p in result["events"] if k == "history"]
+check("a filtered scroll up passes over them as well", stopped is None
+      and len(older) == 1
+      and [f["record"]["_ingest_id"] for f in older[0]["flows"]] == [5],
+      repr(stopped or older))
 
 # The figure has to be flows *shown*, not flows decoded. Under --external-only
 # the two differ by a lot, and a count of everything decoded would tell a

@@ -291,10 +291,21 @@ class FlowStore:
             return None
         return dict(row)
 
+    # The record as bytes, for `since` and `before`. Read as text, a row
+    # holding a byte that is not UTF-8 failed the whole query inside SQLite,
+    # so one damaged row cost a replay every row it held and stopped a scroll
+    # back at that row for good. As bytes it reaches the caller, whose
+    # `json.loads` takes bytes and refuses that row alone, where the caller
+    # can pass over it.
+    _RECORD = "ingest_id, CAST(record_json AS BLOB) AS record_json"
+
     def since(self, ingest_id, limit=None):
-        """Rows newer than this ingest id, including buffered writes."""
+        """Rows newer than this ingest id, including buffered writes.
+
+        `record_json` comes back as bytes, for the reason `_RECORD` gives.
+        """
         sql = (
-            "SELECT ingest_id, record_json FROM flows "
+            f"SELECT {self._RECORD} FROM flows "
             "WHERE ingest_id > ? ORDER BY ingest_id"
         )
         params = [int(ingest_id)]
@@ -311,9 +322,10 @@ class FlowStore:
         browser already holds, in chunks, and the last row of one chunk is
         where the next one starts. A chunk shorter than `limit` is the start
         of the history, which the caller reads as there being no more.
+        `record_json` comes back as bytes, as it does from `since`.
         """
         rows = self._db.execute(
-            "SELECT ingest_id, record_json FROM flows "
+            f"SELECT {self._RECORD} FROM flows "
             "WHERE ingest_id < ? ORDER BY ingest_id DESC LIMIT ?",
             (int(ingest_id), int(limit))).fetchall()
         return [dict(row) for row in rows]
