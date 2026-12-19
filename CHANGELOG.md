@@ -11,6 +11,21 @@ but it is a program rather than a library, and the names inside it may move
 without that being a breaking change. `--json` output is the part meant to be
 parsed, and it is treated as public.
 
+## [0.23.1] - 2026-12-19
+
+### Fixed
+
+- **A stored flow that would not read stopped the collector** when a browser
+  was replayed or scrolled back to it, which a tab coming back from the
+  background is enough to do. A row that will not decode, holds bytes that
+  are not UTF-8, carries `NaN` or `Infinity`, or will not draw is now passed
+  over, the rows around it are still sent, and the terminal names the first
+  such row once a run.
+- **The line the `v` key writes under a stored row printed the collector's
+  bookkeeping**: the exporter, the times, the version, the store's ingest id,
+  the names and the countries. A replayed, scrolled back or searched row now
+  shows the same fields as the live row did.
+
 ## [0.23.0] - 2026-12-18
 
 ### Added
@@ -1400,6 +1415,7 @@ console: the part that decides what a flow should look like on a terminal.
   reminder line under the startup banner can be a pointer rather than a
   two-hundred-character list that wrapped and then scrolled away.
 
+[0.23.1]: https://github.com/mjaksn/nettail/releases/tag/v0.23.1
 [0.23.0]: https://github.com/mjaksn/nettail/releases/tag/v0.23.0
 [0.22.0]: https://github.com/mjaksn/nettail/releases/tag/v0.22.0
 [0.21.0]: https://github.com/mjaksn/nettail/releases/tag/v0.21.0
