@@ -1368,12 +1368,14 @@ TIME column can step back from one row to the next.
 **Names are the ones the flow had.** A searched row shows the hostname the
 collector knew for each address when the flow arrived, which the store keeps
 with it, and nothing is looked up to draw it: what an address answers to today
-is not what it answered to then. A flow stored before its name was known, or
-by a release that kept no names, shows its address. The keys still decide how
-a row is drawn, so `n` puts names in place of addresses here as on the live
-page, and `p` and `v` add their lines under a row. The flags are the exception
-to all of that: they come from whatever country database the collector has
-loaded now, and any credit that database is owed sits at the foot of the page.
+is not what it answered to then. A flow stored before its name was known, or by
+a release that kept no names, shows its address, and so does a flow an exporter
+sent with only its post-NAT addresses, whose names are not kept. The keys still
+decide how a row is drawn, so `n` puts names in place of addresses here as on
+the live page, and `p` and `v` add their lines under a row. The flags are the
+exception to all of that: they come from whatever country database the collector
+has loaded now, and any credit that database is owed sits at the foot of the
+page.
 
 **A search is a moment behind, and no further back than the store.** The
 collector writes flows to the store in batches, every `--flow-commit-every`

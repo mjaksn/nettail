@@ -1,11 +1,15 @@
 """Durable flow history on the local machine.
 
 One row per shown flow, written as it arrives, with enough indexed facts to
-answer the replay a tab back from the background gets and the older rows a tab
-scrolling up asks for, without freezing any browser shape into the database.
-The collector is the one writer and the receive loop is where that writing
-happens, so this module owns the file, the schema and the retention pass and
-answers ordinary Python methods rather than exposing SQL around the program.
+answer the replay a tab back from the background gets, the older rows a tab
+scrolling up asks for and a search by address, port and time, without
+freezing any browser shape into the database. The collector is the one writer
+and the receive loop is where that writing happens, so this module owns the
+file, the schema and the retention pass and answers ordinary Python methods
+rather than exposing SQL around the program. The one reader that does not go
+through it is `search.py`, which walks the file on a request thread through a
+read-only connection of its own, since this module's connection belongs to
+the receive thread.
 """
 
 import argparse

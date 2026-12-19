@@ -1106,10 +1106,11 @@ and back, and clear it.
 
 With a store, which is the default, a reader who scrolls to the top of the
 table is sent the flows that came before the oldest row the page holds, out of
-the store, and the page puts them on above. It is the other question the store
-answers, beside the replay a tab back from the background gets, and it goes by
-the same route for the same reason: the store's connection is the receive
-thread's. The page POSTs the row to look before to a `history` route, the
+the store, and the page puts them on above. It is the second question the
+store answers, beside the replay a tab back from the background gets, and it
+goes by the same route for the same reason: the store's connection is the
+receive thread's. The third, a search, goes by another; see "Searching stored
+flows". The page POSTs the row to look before to a `history` route, the
 handler validates it and puts a `("before", client, ingest_id, term, ask)`
 entry on the same `lookups` queue a replay's `("after", ...)` entry goes on,
 and the receive loop walks the store backwards and publishes a `history` event
@@ -1310,13 +1311,17 @@ Fourteen things about it are easy to break and quiet when broken.
   are now, with its time from `_timestamp` and its names from `StoredNames`,
   never from the resolver: what an address answers to today is not what it
   answered to then, and asking would start a lookup for every address on a
-  page of history. A searched row takes no serial and goes in no ring, since
-  it was counted when it arrived and cannot be clicked, and `test_web_keys`
-  checks the live serials count on across a search. The day lines follow the
-  day the TIME cell prints, worked out once and handed to `row_cells` as
-  `when`, so a record with no `_timestamp` still sits under the day its cell
-  shows. The flags are the exception, coming from the database loaded now,
-  and `country_credit` puts that database's credit on every answer, since the
+  page of history. The names are only as good as what `flow_record` kept, and
+  it looks them up by the raw `src_addr` and `dst_addr`, where the row and the
+  index use `flow_endpoints`: a flow with only post-NAT addresses is stored
+  with no name, so its searched row shows addresses where its live row showed
+  names. A searched row takes no serial and goes in no ring, since it was
+  counted when it arrived and cannot be clicked, and `test_web_keys` checks
+  the live serials count on across a search. The day lines follow the day the
+  TIME cell prints, worked out once and handed to `row_cells` as `when`, so a
+  record with no `_timestamp` still sits under the day its cell shows. The
+  flags are the exception, coming from the database loaded now, and
+  `country_credit` puts that database's credit on every answer, since the
   licence asks for it wherever the flags are shown.
 - **The drain sits beside the lookup drain, above the socket read, and asks
   nothing but the queue.** Nobody watching is the ordinary state during a

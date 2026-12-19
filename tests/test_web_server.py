@@ -344,10 +344,10 @@ try:
           "the colgroup is what the fixed layout is fixed at")
 
     # -- the flags font ---------------------------------------------------
-    # The one thing this interface serves besides the page, and the exception
-    # to its being a single file. It is asked for through BASE like the stream
-    # and the key route, because the page answers at two addresses, with and
-    # without the trailing slash, and a relative url in CSS would resolve
+    # The one file this interface serves that is not a page, and the exception
+    # to each page being a single file. It is asked for through BASE like the
+    # stream and the key route, because the page answers at two addresses, with
+    # and without the trailing slash, and a relative url in CSS would resolve
     # against whichever one the reader arrived by.
     check("the page asks for the font through BASE, not relatively",
           re.search(r"BASE\s*\+\s*['\"]/flags\.woff2", body) is not None,
