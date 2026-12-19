@@ -77,6 +77,11 @@ check("the terminal listing still shows every key, browser or not",
       len(KEYS) == len(pressable) + len(WEB_EXCLUDED))
 
 
+# Every search a run's fake socket could not put on the queue, across every
+# run in this suite. Checked to be empty once the last search has been drawn.
+SEARCHES_DROPPED = []
+
+
 def run(web_presses, packets, argv=(), rounds=400, settle=0.0, gap=None,
         keyboard=None, presses=(), window=None, port_notices=(),
         origin_notices=(), late_origins=(), asks=(),
@@ -201,12 +206,15 @@ def run(web_presses, packets, argv=(), rounds=400, settle=0.0, gap=None,
                     # A full one is a loop that is not draining it, and is
                     # met the way the search route meets it, by putting
                     # nothing there, so that the check for an answer is the
-                    # one that fails and says which.
+                    # one that fails and says which. Kept as well, across
+                    # every run, so that a search dropped for want of room
+                    # fails a check of its own even where nothing reads
+                    # that job's answer.
                     try:
                         if seen["site"].searches is not None:
                             seen["site"].searches.put_nowait(entry[1])
                     except queue.Full:
-                        pass
+                        SEARCHES_DROPPED.append(entry[1])
                     seen["watched_while_searching"] = seen["site"].bus.active
             for wanted in list(filtering):
                 if wanted[0] <= FakeSocket.calls:
@@ -1227,9 +1235,9 @@ def found(records, position=None, exhausted=True, timed_out=False):
 
 
 check("a run with the store off is given nothing to search",
-      run([], [v5_packet(0)], argv=["--flow-store", "off"])["site"].searches
+      run([], [doc_packet(0)], argv=["--flow-store", "off"])["site"].searches
       is None)
-default_run = run([], [v5_packet(0)])
+default_run = run([], [doc_packet(0)])
 check("a run naming no store still hands the server the store it writes",
       default_run["site"].searches is not None
       and default_run["site"].store_path == main.store.default_path(),
@@ -1514,5 +1522,8 @@ after_credit = reply_of(after_credit)
 check("and a run after it owes nobody anything",
       (after_credit or {}).get("credit", "missing") is None,
       ascii(after_credit))
+
+check("every search handed to a run reached the receive loop's queue",
+      not SEARCHES_DROPPED, "%d dropped" % len(SEARCHES_DROPPED))
 
 finish("web keys")
