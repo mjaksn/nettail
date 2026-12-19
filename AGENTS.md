@@ -650,8 +650,7 @@ Four things about it are easy to break.
   the replay and scroll-back runs in `test_web_keys` do.
 
 ## The web interface
-
-`feed.py` is the bus and knows nothing about HTTP; `web.py` is the server and
+ `feed.py` is the bus and knows nothing about HTTP; `web.py` is the server and
 touches no collector state. Between them sits one rule that everything else is
 arranged around: **a request thread may read a feed queue and put a key, a
 question or a replay request on a queue, and that is the whole of its
@@ -659,8 +658,8 @@ authority.** Everything that changes what the collector is doing, everything
 that reads what it has counted, and every read of the flow store but a
 search's happens on the receive thread, which drains the queues between
 datagrams. A search reads the store on its own request thread, and that is the
-one amendment to the rule, set out two paragraphs down. A key goes to the same
-`Controls.handle` the terminal uses, a question about a flow goes to
+one amendment to the rule, set out in the next paragraph. A key goes to the
+same `Controls.handle` the terminal uses, a question about a flow goes to
 `detail.report`, which is written for being called there, and a replay is read
 out of the flow store through the collector's connection, which refuses every
 other thread. That last one was a request thread's job for a release, and it
