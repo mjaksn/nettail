@@ -48,6 +48,7 @@ from .colour import (
     strip_payload,
 )
 from .display import (
+    ADDED_FIELDS,
     HEADER_LINE,
     StoredNames,
     address_colour,
@@ -167,24 +168,19 @@ def flow_record(rec, hdr, resolver):
     # flow was kept with no name and no country, so its searched row showed
     # addresses where its live row had shown names.
     src, dst = flow_endpoints(rec)
-    src_host = resolver.lookup(src)
-    dst_host = resolver.lookup(dst)
-    if src_host:
-        out["src_host"] = src_host
-    if dst_host:
-        out["dst_host"] = dst_host
-    # The two letter code rather than the flag the display draws. This is the
-    # half of the interface meant to be parsed, and a parser wants the fact
-    # rather than a picture of it; a reader who wants the flag can make one
-    # from the code and nobody can go the other way. Absent, as the hostnames
-    # above are, when there is nothing to say: no database, no country marking
-    # asked for, or an address the database had no answer to.
-    src_country = country.country_of(src)
-    dst_country = country.country_of(dst)
-    if src_country:
-        out["src_country"] = src_country
-    if dst_country:
-        out["dst_country"] = dst_country
+    # The countries are the two letter code rather than the flag the display
+    # draws. This is the half of the interface meant to be parsed, and a
+    # parser wants the fact rather than a picture of it; a reader who wants
+    # the flag can make one from the code and nobody can go the other way.
+    # Each of the four is absent when there is nothing to say: no name, no
+    # database, no country marking asked for, or an address the database had
+    # no answer to. Written through `ADDED_FIELDS` so that the v key's line
+    # leaves out exactly what was added here.
+    added = (resolver.lookup(src), resolver.lookup(dst),
+             country.country_of(src), country.country_of(dst))
+    for key, value in zip(ADDED_FIELDS, added, strict=True):
+        if value:
+            out[key] = value
     return out
 
 

@@ -18,6 +18,7 @@ from nettail.display import (
     FLAGS_WIDTH,
     HEADER_LINE,
     StoredNames,
+    extra_lines,
     flow_macs,
     render,
     row_cells,
@@ -239,5 +240,36 @@ stored_names = StoredNames(kept)
 check("so a search draws its names from the stored record",
       stored_names.lookup("192.0.2.7") == "laptop.example"
       and stored_names.lookup("198.51.100.9") == "server.example")
+
+# --- a stored row's v line is the live row's --------------------------------
+#
+# The v key writes the fields a row has no column for. A live row is drawn from
+# the decoded record, and a stored row from the dictionary `flow_record` built
+# for --json, which adds the exporter, the times, the names and the countries,
+# and the store's ingest id beside them. Every one of those was printed under a
+# stored row, replayed, scrolled back to or searched for, where the same flow
+# live printed only its own fields.
+
+verbose = argparse.Namespace(verbose=True, show_macs=False)
+decoded = {"src_addr": "192.0.2.7", "dst_addr": "198.51.100.9",
+           "src_port": 51234, "dst_port": 443, "proto": 6, "packets": 2,
+           "octets": 120, "first_switched": 1000, "last_switched": 2000,
+           "flow_end_reason": 3}
+main.cli.country.country_of = {"192.0.2.7": "ZZ", "198.51.100.9": "YY"}.get
+try:
+    as_stored = main.cli.flow_record(
+        decoded, {"exporter": "192.0.2.254", "version": 10, "unix_secs": OLD,
+                  "received": OLD + 0.5, "domain": 7, "sequence": 40},
+        DocNames())
+finally:
+    main.cli.country.country_of = real_country_of
+as_stored["_ingest_id"] = 4182
+check("the stored record carries what flow_record and the store add",
+      {"_exporter", "_received", "_ingest_id", "src_host",
+       "src_country"} <= set(as_stored), repr(sorted(as_stored)))
+check("and a stored row's v line is the live row's",
+      [plain(line) for line in extra_lines(as_stored, verbose)]
+      == [plain(line) for line in extra_lines(decoded, verbose)],
+      repr([plain(line) for line in extra_lines(as_stored, verbose)]))
 
 finish("flow display")

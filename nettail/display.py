@@ -386,6 +386,14 @@ def row_cells(rec, hdr, args, resolver, scale, endpoint_width=None, when=None):
     ]
 
 
+# What `flow_record` adds to a decoded record beyond its underscored keys, in
+# the order it writes them. Named once here so that the builder writes exactly
+# these and `extra_lines` leaves exactly these out: a stored row is drawn from
+# that dictionary rather than from the decoded record, and a fifth name added
+# in one place and not the other would be printed under every stored row.
+ADDED_FIELDS = ("src_host", "dst_host", "src_country", "dst_country")
+
+
 def extra_lines(rec, args):
     """The lines that go under one flow's row, finished and painted.
 
@@ -422,11 +430,17 @@ def extra_lines(rec, args):
                          f"{C.DIM}{dst_mac or '-'}{C.RESET}")
 
     if getattr(args, "verbose", False):
+        # The fields the row has columns for, and what `flow_record` added to
+        # the record a stored row is drawn from. Underscored keys are the
+        # collector's bookkeeping and netflume reserves the prefix so that no
+        # information element can ever be named with it, so leaving them all
+        # out costs a live row nothing and gives a stored row the live row's
+        # line.
         skip = {"src_addr", "dst_addr", "src_port", "dst_port", "proto",
-                "packets", "octets", "tcp_flags"}
+                "packets", "octets", "tcp_flags", *ADDED_FIELDS}
         extras = []
         for k, v in sorted(rec.items()):
-            if k in skip or v in (None, 0, ""):
+            if k in skip or k.startswith("_") or v in (None, 0, ""):
                 continue
             if k == "flow_end_reason":
                 v = FLOW_END_REASON.get(v, v)
