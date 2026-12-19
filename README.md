@@ -1371,13 +1371,13 @@ TIME column can step back from one row to the next.
 collector knew for each address when the flow arrived, which the store keeps
 with it, and nothing is looked up to draw it: what an address answers to today
 is not what it answered to then. A flow stored before its name was known, or by
-a release that kept no names, shows its address, and so does a flow an exporter
-sent with only its post-NAT addresses, whose names are not kept. The keys still
-decide how a row is drawn, so `n` puts names in place of addresses here as on
-the live page, and `p` and `v` add their lines under a row. The flags are the
-exception to all of that: they come from whatever country database the collector
-has loaded now, and any credit that database is owed sits at the foot of the
-page.
+a release that kept no names, shows its address. So does a flow an exporter sent
+with only its post-NAT addresses, if it was stored before the release with the
+search page: releases before it kept no names for those. The keys still decide
+how a row is drawn, so `n` puts names in place of addresses here as on the live
+page, and `p` and `v` add their lines under a row. The flags are the exception
+to all of that: they come from whatever country database the collector has
+loaded now, and any credit that database is owed sits at the foot of the page.
 
 **A search is a moment behind, and no further back than the store.** The
 collector writes flows to the store in batches, every `--flow-commit-every`
@@ -2607,7 +2607,11 @@ is normal and not a schema change. `src_country` and `dst_country` are the same:
 present when a country database is loaded and has an answer for that end, and
 absent otherwise, which is every run that did not ask for one. They carry the
 two letter code and never the flag, because this is the half of the output
-meant to be parsed. See [Country marking](#country-marking).
+meant to be parsed. See [Country marking](#country-marking). All four are for
+the address the row shows at that end, which for a flow an exporter sent with
+only its post-NAT addresses is the post-NAT one. Releases before the search
+page looked those flows up by `src_addr` and `dst_addr`, which they do not
+have, and wrote none of the four for them.
 
 Example:
 

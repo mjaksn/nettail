@@ -198,4 +198,46 @@ check("and none for an address the flow never had",
 check("a record from before names were kept draws without one",
       StoredNames({"src_addr": "192.0.2.7"}).lookup("192.0.2.7") is None)
 
+# --- a flow's names are kept for the addresses its row draws ----------------
+#
+# An exporter that sends only post-NAT addresses has nothing under the raw
+# names, and the row, the index and StoredNames all ask `flow_endpoints`.
+# Looked up by the raw names, such a flow was stored with no name and no
+# country, and its searched row showed addresses where its live row showed
+# names.
+
+
+class DocNames:
+    """A resolver that knows the two documentation addresses below."""
+
+    KNOWN = {"192.0.2.7": "laptop.example", "198.51.100.9": "server.example"}
+
+    def lookup(self, addr):
+        return self.KNOWN.get(addr)
+
+
+nat_only = {"post_nat_src_addr": "192.0.2.7", "post_nat_dst_addr": "198.51.100.9",
+            "src_port": 51234, "dst_port": 443, "proto": 6, "packets": 2,
+            "octets": 120}
+real_country_of = main.cli.country.country_of
+main.cli.country.country_of = {"192.0.2.7": "ZZ", "198.51.100.9": "YY"}.get
+try:
+    kept = main.cli.flow_record(nat_only, {"exporter": "192.0.2.254",
+                                           "version": 10, "unix_secs": OLD},
+                                DocNames())
+finally:
+    main.cli.country.country_of = real_country_of
+check("a post-NAT-only flow keeps the names of the addresses it draws",
+      (kept.get("src_host"), kept.get("dst_host"))
+      == ("laptop.example", "server.example"), repr(kept))
+check("and their countries",
+      (kept.get("src_country"), kept.get("dst_country")) == ("ZZ", "YY"),
+      repr(kept))
+check("and its raw address fields are left as they arrived",
+      "src_addr" not in kept and "dst_addr" not in kept, repr(kept))
+stored_names = StoredNames(kept)
+check("so a search draws its names from the stored record",
+      stored_names.lookup("192.0.2.7") == "laptop.example"
+      and stored_names.lookup("198.51.100.9") == "server.example")
+
 finish("flow display")

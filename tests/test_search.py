@@ -147,11 +147,36 @@ bigw.close()
 
 # --- a cursor over rows that were pruned ------------------------------------
 first = search.run(target, q(src=A), limit=7)
+# A first page that found nothing would leave a cursor of None, and the
+# continue below would then be a fresh search of an empty store, which
+# passes whatever a cursor over pruned rows does.
+check("the page before the prune found rows and left a cursor",
+      len(first.records) == 7 and first.position is not None,
+      str(first[1:]))
 writer.prune(now=1e10)
 writer.flush()
 r = search.run(target, q(src=A), after=first.position)
 check("a continue after a prune does not raise and is exhausted",
       r.exhausted and r.records == [] and not r.timed_out)
+
+# --- a flow with only post-NAT addresses ------------------------------------
+# Stored under the addresses its row draws, so either box finds it. In a
+# store of its own, since the one above has been pruned and its groups are
+# counted exactly.
+nat_path = os.path.join(work, "nat.sqlite3")
+nat_writer = store.FlowStore(nat_path, retention_days=7)
+nat_id = nat_writer.write({
+    "_received": 1000.0, "_timestamp": 1000.0, "_exporter": "10.0.0.1",
+    "_version": 10, "post_nat_src_addr": A, "post_nat_dst_addr": B,
+    "src_port": 40000, "dst_port": 443, "proto": 6, "octets": 100,
+    "packets": 1})
+nat_writer.flush()
+for side, query in (("source", q(src=A)), ("destination", q(dst=B)),
+                    ("source and destination", q(src=A, dst=B))):
+    got = [x["_ingest_id"] for x in search.run(nat_path, query).records]
+    check("a post-NAT-only flow is found by its %s" % side, got == [nat_id],
+          str(got))
+nat_writer.close()
 
 # --- the plan ---------------------------------------------------------------
 planning = [

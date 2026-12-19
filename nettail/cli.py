@@ -161,8 +161,14 @@ def flow_record(rec, hdr, resolver):
                        ("_sampling_rate", "sampling_rate")):
         if hdr.get(field) is not None:
             out[key] = hdr[field]
-    src_host = resolver.lookup(rec.get("src_addr"))
-    dst_host = resolver.lookup(rec.get("dst_addr"))
+    # Looked up by the two ends the row draws, which the store indexes and a
+    # search's `StoredNames` answers by. An exporter that sends only post-NAT
+    # addresses has nothing under the raw names, and asked by those, such a
+    # flow was kept with no name and no country, so its searched row showed
+    # addresses where its live row had shown names.
+    src, dst = flow_endpoints(rec)
+    src_host = resolver.lookup(src)
+    dst_host = resolver.lookup(dst)
     if src_host:
         out["src_host"] = src_host
     if dst_host:
@@ -173,8 +179,8 @@ def flow_record(rec, hdr, resolver):
     # from the code and nobody can go the other way. Absent, as the hostnames
     # above are, when there is nothing to say: no database, no country marking
     # asked for, or an address the database had no answer to.
-    src_country = country.country_of(rec.get("src_addr"))
-    dst_country = country.country_of(rec.get("dst_addr"))
+    src_country = country.country_of(src)
+    dst_country = country.country_of(dst)
     if src_country:
         out["src_country"] = src_country
     if dst_country:

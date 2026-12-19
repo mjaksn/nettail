@@ -1325,18 +1325,21 @@ Fifteen things about it are easy to break and quiet when broken.
   are now, with its time from `_timestamp` and its names from `StoredNames`,
   never from the resolver: what an address answers to today is not what it
   answered to then, and asking would start a lookup for every address on a
-  page of history. The names are only as good as what `flow_record` kept, and
-  it looks them up by the raw `src_addr` and `dst_addr`, where the row and the
-  index use `flow_endpoints`: a flow with only post-NAT addresses is stored
-  with no name, so its searched row shows addresses where its live row showed
-  names. A searched row takes no serial and goes in no ring, since it was
-  counted when it arrived and cannot be clicked, and `test_web_keys` checks
-  the live serials count on across a search. The day lines follow the day the
-  TIME cell prints, worked out once and handed to `row_cells` as `when`, so a
-  record with no `_timestamp` still sits under the day its cell shows. The
-  flags are the exception, coming from the database loaded now, and
-  `country_credit` puts that database's credit on every answer, since the
-  licence asks for it wherever the flags are shown.
+  page of history. The names are only as good as what `flow_record` kept. It
+  looks them up, and the countries `--json` carries beside them, by the
+  `flow_endpoints` pair the row and the index use, so a flow with only
+  post-NAT addresses keeps the names its live row showed. Before the release
+  with the search page it looked them up by the raw `src_addr` and `dst_addr`,
+  so such a flow stored then has no name, and its searched row shows addresses
+  where its live row showed names. `test_flow_display` holds `flow_record` and
+  `StoredNames` to the same pair. A searched row takes no serial and goes in
+  no ring, since it was counted when it arrived and cannot be clicked, and
+  `test_web_keys` checks the live serials count on across a search. The day
+  lines follow the day the TIME cell prints, worked out once and handed to
+  `row_cells` as `when`, so a record with no `_timestamp` still sits under the
+  day its cell shows. The flags are the exception, coming from the database
+  loaded now, and `country_credit` puts that database's credit on every
+  answer, since the licence asks for it wherever the flags are shown.
 - **The drain sits beside the lookup drain, above the socket read, and asks
   nothing but the queue.** Nobody watching is the ordinary state during a
   search, since the search page holds no stream, and a pause holds live rows
