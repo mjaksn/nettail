@@ -348,14 +348,19 @@ footer[hidden] { display: none; }
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(ask)
     }).then(function (response) {
-      // Read as text and parsed here, because a refusal at the door in front
-      // of every route is plain text rather than json, and its words are
-      // still the collector's.
+      // The body is read before anything is drawn, so that a connection
+      // lost halfway through it fails in the same place as one that never
+      // answered, and is said in the same words.
       return response.text().then(function (text) {
-        var answer = null;
-        try { answer = JSON.parse(text); } catch (e) { answer = null; }
-        took(response.ok, answer, text, fresh);
+        return { ok: response.ok, text: text };
       });
+    }).then(function (got) {
+      // Parsed here rather than by the response, because a refusal at the
+      // door in front of every route is plain text rather than json, and
+      // its words are still the collector's.
+      var answer = null;
+      try { answer = JSON.parse(got.text); } catch (e) { answer = null; }
+      took(got.ok, answer, got.text, fresh);
     }, function () {
       refused(UNREACHED);
     }).then(function () {
