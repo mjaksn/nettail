@@ -1225,17 +1225,17 @@ asked rather than as `{"queued":true}`, since it has nothing to hear an event
 on. It is allowed under `--web-readonly`, as the filter and the scroll back
 are: reading what was stored changes nothing the collector is doing.
 
-**The collector does the work and the page does none of it.** That is the
-rule the dialog and the filter follow, and it bites harder here, because a
-search is where a page would most naturally reach for time arithmetic and
-sentences of its own. The page sends the boxes as they were typed. The
-collector reads the timeframe in its own time zone, writes back the From it
-resolved and a To only where one was typed, says which zone beside them,
-spells out each day line, and writes the summary under the table and the name
-of the button beside it. `test_web_server` greps the page for a column name, for `Date`
-arithmetic and for the collector's sentences, and checks that it reads every
-part of an answer. The one sentence the page has of its own is for a
-collector it could not reach, which by then has sent no words to show.
+**The collector does the work and the page does none of it.** That is the rule
+the dialog and the filter follow, and it bites harder here, because a search
+is where a page would most naturally reach for time arithmetic and sentences
+of its own. The page sends the boxes as they were typed. The collector reads
+the timeframe in its own time zone, writes back the From it resolved and a To
+only where one was typed, says which zone beside them, spells out each day
+line, and writes the summary under the table and the name of the button beside
+it. `test_web_server` greps the page for a column name, for `Date` arithmetic
+and for the collector's sentences, and checks that it reads every part of an
+answer. The one sentence the page has of its own is for a collector it could
+not reach, which by then has sent no words to show.
 
 Fifteen things about it are easy to break and quiet when broken.
 
