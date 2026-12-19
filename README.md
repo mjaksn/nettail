@@ -3204,7 +3204,7 @@ python tests/run.py tally keys    # only suites whose name contains either
 python tests/run.py -v            # print every check, not only failures
 ```
 
-3321 checks across 44 suites, in about a minute and a half. No test
+3346 checks across 44 suites, in about a minute and a half. No test
 dependencies and no test runner to learn: the suites need only netflume and
 lanname, the same as the collector.
 
@@ -3269,10 +3269,10 @@ another suite's result.
 | `test_size_scale`, `test_size_window`, `test_size_observe` | the BYTES colour ramp, its sliding window, and what it ranges against |
 | `test_sticky_header`, `test_sticky_resize`, `test_sticky_shutdown`, `test_sticky_toggle` | the scroll region, what a resize does to it, giving the terminal back, and the `k` key handing the margins to the status bar and taking them back |
 | `test_status_lines`, `test_status_bar`, `test_status_shutdown` | what the bar says at every width, the rows it claims, and the two features sharing one scroll region |
-| `test_flow_display` | the direction arrow, names in place of addresses, the mac line sitting under the columns it belongs to, and a stored row drawn with its own time and its own names |
+| `test_flow_display` | the direction arrow, names in place of addresses, the mac line sitting under the columns it belongs to, a stored row drawn with its own time and its own names, and those names kept for the addresses the row draws |
 | `test_templates` | a template spelled out the first time it arrives, a line for each resend after that, the shape again when an ID is redefined, and none of it without `--templates` |
 | `test_flow_store` | the flow store: where the file goes by default, one row in and back out, writes held until the commit cadence, retention, and a flow with only post-NAT addresses stored under them |
-| `test_search` | the stored flow search: each address held to its own side, port 0 and either port, a cursor that always advances and survives a prune, the time budget, the timeframe read in the collector's zone with a To through the end of its minute, and every sentence a search is answered with |
+| `test_search` | the stored flow search: each address held to its own side, port 0 and either port, a flow with only post-NAT addresses found by either box, a cursor that always advances and survives a prune, the time budget, the timeframe read in the collector's zone with a To through the end of its minute, and every sentence a search is answered with |
 | `test_resume` | `--resume`: the tally, the traffic tables, the ring and a whole session read back exactly as they were saved, a template that needs no resend, a key kept only where the command line agrees, a damaged session met with a new one, and a collector killed hard and started again |
 | `test_colour` | colour decided per reader, painted once and taken out again for whichever of the two refused it |
 | `test_help_colour` | the help staying plain on 3.14, where argparse settles colour before this program can |
