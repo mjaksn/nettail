@@ -8,6 +8,7 @@ on nine of them.
 import base64
 import datetime
 import hashlib
+import http.client
 import ipaddress
 import json
 import os
@@ -1855,6 +1856,10 @@ try:
             searching.store_path = damaged
             try:
                 return post_json("search", {})
+            except (OSError, http.client.HTTPException) as exc:
+                # A connection dropped with nothing said, which is what an
+                # exception escaping the handler looks like from here.
+                return None, repr(exc)
             finally:
                 searching.store_path = search_path
 
@@ -1863,9 +1868,14 @@ try:
         code, answer = search_damaged()
         check("the store about to be damaged reads before it is",
               code == 200 and answer["rows"] == [1], "%r %r" % (code, answer))
+        # Nested past what the parser will follow, which json refuses with a
+        # RecursionError rather than a ValueError. A hundred thousand deep,
+        # far past the depth any interpreter this runs on follows.
+        nested = "[" * 100000 + "]" * 100000
         for name, spoiling in (("will not parse", "{not json"),
                                ("parses as something that is not a record",
-                                "[1]")):
+                                "[1]"),
+                               ("is nested too deeply to parse", nested)):
             raw_db = sqlite3.connect(damaged)
             raw_db.execute("UPDATE flows SET record_json = ?", (spoiling,))
             raw_db.commit()
@@ -1876,6 +1886,8 @@ try:
                   and answer.get("error")
                   == "The flow history could not be read.",
                   "%r %r" % (code, answer))
+            check("and the slot is free after it",
+                  not searching.search_slot.locked())
             code, answer = post_json("search", {})
             check("after which the next search is answered",
                   code == 200 and answer["rows"] == [5], repr(answer))

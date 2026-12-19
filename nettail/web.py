@@ -1815,11 +1815,14 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             result = search.run(site.store_path, ask.query, after=ask.after,
                                 limit=SEARCH_ROWS, budget=SEARCH_BUDGET)
-        except (sqlite3.Error, ValueError, TypeError):
+        except (sqlite3.Error, ValueError, TypeError, RecursionError):
             # A store that is missing, locked or not a store at all, and a
-            # stored record that will not parse, or parses as something that
-            # is not a record. Each is a failure to say, never an empty
-            # result, which would tell the reader there was nothing to find.
+            # stored record that will not parse, parses as something that is
+            # not a record, or is nested deeper than json will follow, which
+            # it refuses with a RecursionError rather than a ValueError. Each
+            # is a failure to say, never an empty result, which would tell
+            # the reader there was nothing to find, and never an exception
+            # let out, which the browser sees as a dropped connection.
             self._search_answer(500, {"error": SEARCH_UNREADABLE}, now)
             return
         job = SearchJob(ask, result)
