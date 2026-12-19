@@ -2235,6 +2235,11 @@ def main():
     # Whether a search's rows that could not be drawn have been reported. Once
     # a run, as the port above is, for the reason written in `answer_search`.
     draw_told = [False]
+    # Whether a stored row a replay or a scroll back passed over has been
+    # reported. Once a run too: any watcher, a --web-readonly one included,
+    # brings on a replay by returning from the background, and a damaged row
+    # is met again on every one of them.
+    stored_told = [False]
     # Refused origins on their way to stderr. The flag's value is the origin
     # the server holds, both having been through `web_url_arg`.
     origin_reports = OriginReports(public=args.web_url)
@@ -2325,6 +2330,23 @@ def main():
     web = None
     web_url = None
     web_warnings = []
+    def passed_over(exc):
+        """Say once a run that a stored row was skipped for want of reading it.
+
+        A replay and a scroll back both read rows on this thread, which is the
+        receive loop and has nothing above it to catch what they raise. A row
+        is whatever a store kept, and one that will not decode, or decodes into
+        something `stored_flow` cannot draw, used to stop the collector the
+        first time a tab came back from the background. Skipping it is better
+        than failing the whole read, since a replay that stopped at a bad row
+        would stop at it on every reconnect. As a repr, for the reason
+        `answer_search` gives.
+        """
+        if not stored_told[0]:
+            stored_told[0] = True
+            print(f"{C.YELLOW}a stored flow could not be read and was "
+                  f"skipped: {exc!r}{C.RESET}", file=sys.stderr)
+
     def stored_since(after_ingest, term):
         """The stored rows after this id, as the browser needs them.
 
@@ -2345,13 +2367,18 @@ def main():
         flows = []
         number = max(flow_serial[0], after_ingest)
         for row in flow_store.since(after_ingest, limit=HISTORY_SCAN):
-            record = json.loads(row["record_json"])
-            record["_ingest_id"] = row["ingest_id"]
-            if folded is not None and folded not in {
-                    t.casefold() for t in filter_terms(record, resolver)}:
+            try:
+                record = json.loads(row["record_json"])
+                record["_ingest_id"] = row["ingest_id"]
+                if folded is not None and folded not in {
+                        t.casefold() for t in filter_terms(record, resolver)}:
+                    continue
+                flow = stored_flow(record, number=number + 1)
+            except Exception as exc:  # passed over, said, and never fatal
+                passed_over(exc)
                 continue
             number += 1
-            flows.append(stored_flow(record, number=number))
+            flows.append(flow)
             if len(flows) >= RESTORE_MAX:
                 break
         if number > flow_serial[0]:
@@ -2418,18 +2445,28 @@ def main():
                     break
                 scanned += 1
                 cursor = row["ingest_id"]
-                record = json.loads(row["record_json"])
-                record["_ingest_id"] = row["ingest_id"]
-                if folded is not None and folded not in {
-                        t.casefold() for t in filter_terms(record, resolver)}:
+                try:
+                    record = json.loads(row["record_json"])
+                    record["_ingest_id"] = row["ingest_id"]
+                    if folded is not None and folded not in {
+                            t.casefold()
+                            for t in filter_terms(record, resolver)}:
+                        continue
+                except Exception as exc:  # passed over, as in a replay
+                    passed_over(exc)
                     continue
                 found.append(record)
         found.reverse()
         number = flow_serial[0]
         flows = []
         for record in found:
+            try:
+                flow = stored_flow(record, number=number + 1)
+            except Exception as exc:  # passed over, as in a replay
+                passed_over(exc)
+                continue
             number += 1
-            flows.append(stored_flow(record, number=number))
+            flows.append(flow)
         flow_serial[0] = number
         bus.history(client, flows, asked=ask, before=cursor, more=more)
 

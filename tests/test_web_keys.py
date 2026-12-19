@@ -15,6 +15,7 @@ import json
 import os
 import queue
 import socket
+import sqlite3
 import struct
 import sys
 import tempfile
@@ -923,6 +924,52 @@ check("a stored row shows the time stored with it",
 check("and not the time its datagram was exported",
       not plain(first).startswith(
           datetime.fromtimestamp(T).strftime("%H:%M:%S")), repr(first))
+
+# A stored row that will not decode, or decodes into something that will not
+# draw, is skipped by a replay and by a scroll back, and said once a run. Both
+# used to raise out of the receive loop, which has no handler for either, so a
+# tab back from the background was enough to stop the collector. The rows are
+# damaged by hand, since the collector writes every record itself: row 1 is
+# cut short, and row 2's protocol is a list, which `row_cells` cannot look up.
+# Row 3 is sound. The replay reads from the start and the scroll up from row 4,
+# so each path meets both.
+damaged_store = os.path.join(tempfile.mkdtemp(prefix="nettail-damaged-"),
+                             "flows.sqlite3")
+seed = FlowStore(damaged_store, 14)
+for _ in range(3):
+    seed.write(OLD_V5)
+seed.close()
+damage = sqlite3.connect(damaged_store)
+damage.execute("UPDATE flows SET record_json = ? WHERE ingest_id = 1",
+               (json.dumps(OLD_V5)[:20],))
+damage.execute("UPDATE flows SET record_json = ? WHERE ingest_id = 2",
+               (json.dumps(dict(OLD_V5, proto=[6])),))
+damage.commit()
+damage.close()
+try:
+    result = run([], [doc_packet(n) for n in (0, 2, 4, 6)], gap=(2, 4),
+                 settle=0.6, argv=["--flow-store", damaged_store],
+                 restore_after=lambda seen: 0, history_before=4)
+    stopped = None
+except Exception as exc:  # a check of its own rather than the suite's end
+    result, stopped = {"events": [], "err": ""}, exc
+check("a damaged stored row does not stop the collector", stopped is None,
+      repr(stopped))
+replayed = restored(result)
+replay_ids = [f["record"]["_ingest_id"]
+              for payload in replayed for f in payload["flows"]]
+check("a replay passes over the damaged rows and sends the sound one",
+      3 in replay_ids and 1 not in replay_ids and 2 not in replay_ids,
+      repr(replay_ids))
+older = [p for k, p in result["events"] if k == "history"]
+check("and so does a scroll up, carrying its cursor past them",
+      len(older) == 1
+      and [f["record"]["_ingest_id"] for f in older[0]["flows"]] == [3]
+      and older[0]["before"] == 1 and older[0]["more"] is False,
+      repr(older))
+check("and the terminal is told once, not once a row",
+      plain(result["err"]).count("stored flow could not be read") == 1,
+      plain(result["err"])[-400:])
 
 # The figure has to be flows *shown*, not flows decoded. Under --external-only
 # the two differ by a lot, and a count of everything decoded would tell a
